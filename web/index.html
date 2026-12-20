@@ -32,6 +32,10 @@
 </header>
 
 <nav id="review-tools" aria-label="评审" data-i18n-attr="aria-label:review.label" hidden>
+  <span class="agent" data-agent hidden>
+    <span class="agent-result" role="status" aria-live="polite"></span>
+    <button type="button" class="agent-send"><span class="agent-label" data-i18n="agent.send">发送给智能体</span><span class="agent-count" aria-hidden="true"></span></button>
+  </span>
   <button type="button" id="copy-feedback" aria-label="复制反馈" title="复制文件名、选择和批注，粘贴给 AI" data-i18n-attr="aria-label:review.copy;title:review.copyTip">
     <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
       <rect x="6.25" y="6.25" width="9" height="9" rx="2"/>
@@ -54,7 +58,11 @@
     <button data-status="reject" type="button" data-i18n="status.reject">弃用</button>
     <button data-status="keep" type="button" data-i18n="status.keep">保留</button>
     <button id="viewer-note" type="button">批注</button>
-  </div><kbd>Esc</kbd>
+  </div>
+  <span class="agent" data-agent hidden>
+    <span class="agent-result" role="status" aria-live="polite"></span>
+    <button type="button" class="agent-send"><span class="agent-label" data-i18n="agent.send">发送给智能体</span><span class="agent-count" aria-hidden="true"></span></button>
+  </span><kbd>Esc</kbd>
 </div>
 <div id="viewer-desc" hidden>
   <p id="viewer-desc-text"></p>

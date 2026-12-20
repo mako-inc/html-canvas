@@ -15,7 +15,52 @@ node ~/canvas/app/bin/html-canvas.mjs hub add <이름> "$PWD/prototypes/<주제>
 - 이름은 글자·숫자로 시작하고 글자·숫자·`.`·`_`·`-`만 씁니다. 예: `dev-110-search`.
 - 출력 첫 줄이 보드 주소입니다. `~/canvas/boards/.hub.json`에 `{"url": "https://canvas.makko.world"}`가 있으면 외부 주소를 출력합니다.
 - 같은 이름을 다른 폴더로 바꾸려면 `--force`, 정리할 때는 `hub rm <이름>`(링크만 지우고 폴더는 그대로 둡니다).
+- `--item <번호>`로 보드가 속한 Orca 아이템을 적어 두면 "에이전트에게 보내기"에 함께 실립니다. 아래 [에이전트에게 보내기](#에이전트에게-보내기)를 참고하세요.
 - 워크트리를 지우면 목록에 "누락"으로 표시됩니다. `hub rm`으로 정리합니다.
+
+## 에이전트에게 보내기
+
+![보드 버튼 → 허브 → Orca 웹훅 → 자동화 → 워커](agent-flow.svg)
+
+오너가 채택·핀 메모를 남긴 뒤 Orca로 돌아가지 않고 보드에서 바로 에이전트에게 피드백을 보냅니다. 전체 보기 오른쪽 위와 한 장씩 보기 막대에 "에이전트에게 보내기" 버튼이 있습니다.
+
+![전체 보기: 에이전트에게 보내기 · 새 피드백 1](agent-button.png)
+
+![한 장씩 보기 막대의 같은 버튼](agent-button-viewer.png)
+
+처음 한 번, 웹훅 URL을 넣습니다.
+
+1. Orca에서 Bella의 웹훅 자동화("HTML Canvas 보드 피드백 받기") 카드의 **Copy URL**을 누릅니다.
+2. 허브 첫 화면(보드 목록) 오른쪽 위 **⚙ 설정** → "에이전트 웹훅 URL"에 붙여 넣고 **저장**합니다.
+3. 화면에는 "설정되어 있어요 · 끝 abcd"처럼 끝 4자리만 보입니다. URL은 `~/canvas/boards/.hub-secrets.json`(권한 0600)에 저장되고, 다시 읽어 주는 API는 없습니다. 바꿀 때는 새 URL을 저장하고, **지우기**로 없앨 수 있습니다. Bella와 워커는 이 URL을 보거나 다루지 않습니다.
+
+버튼 동작:
+
+- 마지막으로 보낸 뒤 바뀐 결정·메모가 있을 때만 버튼이 켜지고, 바뀐 개수가 버튼에 표시됩니다.
+- 누르면 허브가 웹훅에 JSON을 `POST`합니다(타임아웃 10초).
+
+  ```json
+  {
+    "board": "usage-meter-header",
+    "url": "https://canvas.makko.world/b/usage-meter-header/",
+    "item": 12,
+    "new_feedback": "- 결정: 채택 [adopt] · `A.html`\n- 새 메모 · `A.html` (30%, 40%) …\n",
+    "feedback": "# header\n\n…(feedback.md 전체)",
+    "sent_at": "2026-12-20T05:12:00.000Z"
+  }
+  ```
+
+  `item`은 `hub add/set --item`으로 정한 번호이고, 없으면 `null`입니다. 폴더 경로는 넣지 않습니다. 받는 쪽은 `hub list`로 확인합니다.
+- 결과는 버튼 옆에 "보냈어요" 또는 오류 문구로 나오고, 실패하면 버튼이 "다시 시도"로 바뀝니다. URL을 아직 넣지 않았으면 설정 위치를 알려 줍니다.
+- 같은 보드는 10초에 한 번만 보냅니다. 등록된 보드만 보낼 수 있고, 요청은 다른 API와 같은 Host·Origin 검사를 거칩니다.
+
+아이템 번호 바꾸기와 확인:
+
+```sh
+node ~/canvas/app/bin/html-canvas.mjs hub set <이름> --item 12
+node ~/canvas/app/bin/html-canvas.mjs hub set <이름> --no-item
+node ~/canvas/app/bin/html-canvas.mjs hub list   # 이름, 주소, 폴더, item 번호
+```
 
 ## 실행 파일 고정과 상시 실행
 
@@ -45,4 +90,5 @@ Node 경로가 바뀌었으면 설치 스크립트를 다시 실행합니다. �
 
 - 서버는 `127.0.0.1`에만 바인드합니다. 외부 노출과 인증은 Cloudflare Tunnel과 Access가 맡습니다.
 - `Host`가 `127.0.0.1:<포트>`, `localhost:<포트>`, `--allow-host`로 준 이름일 때만 응답하고, 저장 요청의 `Origin`도 같은 이름이어야 합니다.
+- "에이전트에게 보내기"(`POST /b/<이름>/api/agent`)와 웹훅 설정(`POST /api/settings`)도 같은 검사를 거치고 `Content-Type: application/json`만 받습니다. 웹훅 URL은 `https://`(이 컴퓨터 주소만 `http://`)만 받고, 응답·오류 문구에 URL을 넣지 않습니다.
 - 시안 미리보기는 기존 뷰어와 같은 샌드박스(`sandbox="allow-scripts"`, `srcdoc`)에서 실행됩니다. 원본 HTML·`state.json`은 웹 경로로 열리지 않습니다.
