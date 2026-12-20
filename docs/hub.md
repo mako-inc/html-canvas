@@ -4,7 +4,7 @@
 
 ![워커 워크트리 → ~/canvas/boards 링크 → 허브 서버 → Cloudflare → 브라우저, 저장은 다시 보드 폴더로](hub-flow.svg)
 
-![허브 첫 화면: 보드 이름, 마지막 수정, 시안·결정·댓글 수, 링크가 끊긴 보드는 "없음"](hub-list.png)
+![허브 첫 화면: 보드 이름, 마지막 수정, 시안·결정·댓글 수, 링크가 끊긴 보드는 "누락"](hub-list.png)
 
 ## 워커가 보드를 등록하는 명령
 
@@ -15,7 +15,7 @@ node ~/canvas/app/bin/html-canvas.mjs hub add <이름> "$PWD/prototypes/<주제>
 - 이름은 글자·숫자로 시작하고 글자·숫자·`.`·`_`·`-`만 씁니다. 예: `dev-110-search`.
 - 출력 첫 줄이 보드 주소입니다. `~/canvas/boards/.hub.json`에 `{"url": "https://canvas.makko.world"}`가 있으면 외부 주소를 출력합니다.
 - 같은 이름을 다른 폴더로 바꾸려면 `--force`, 정리할 때는 `hub rm <이름>`(링크만 지우고 폴더는 그대로 둡니다).
-- 워크트리를 지우면 목록에 "없음"으로 표시됩니다. `hub rm`으로 정리합니다.
+- 워크트리를 지우면 목록에 "누락"으로 표시됩니다. `hub rm`으로 정리합니다.
 
 ## 실행 파일 고정과 상시 실행
 
@@ -27,7 +27,9 @@ git -C ~/canvas/app checkout --detach <머지 커밋>
 ~/canvas/app/scripts/hub/install-launchagent.sh ~/canvas/app
 ```
 
-설치 스크립트는 `~/Library/LaunchAgents/world.makko.html-canvas.plist`를 쓰고(KeepAlive, `127.0.0.1:8792`, `--allow-host canvas.makko.world`, 로그 `~/Library/Logs/html-canvas.log`) 바로 다시 띄웁니다. 값은 `HUB_LABEL`, `HUB_ROOT`, `HUB_PORT`, `HUB_ALLOW_HOST`, `HUB_LOG`, `NODE_BIN` 환경 변수로 바꿀 수 있습니다.
+설치 스크립트는 `~/Library/LaunchAgents/world.makko.html-canvas.plist`를 쓰고(KeepAlive, `127.0.0.1:8792`, `--allow-host canvas.makko.world`, `--lang ko`, 로그 `~/Library/Logs/html-canvas.log`) 바로 다시 띄웁니다. 값은 `HUB_LABEL`, `HUB_ROOT`, `HUB_PORT`, `HUB_ALLOW_HOST`, `HUB_LANG`, `HUB_LOG`, `NODE_BIN` 환경 변수로 바꿀 수 있습니다.
+
+허브 목록과 뷰어는 `--lang`으로 정한 언어(기본 설치는 한국어)로 열리고, 각 보드의 `feedback.md`도 같은 언어로 씁니다. 뷰어 도구 막대의 지구본 메뉴에서 고른 언어는 브라우저에 저장되어 목록 화면에도 적용됩니다. `HUB_LANG=` (빈 값)으로 설치하면 브라우저 언어를 따릅니다.
 
 ## 갱신
 

@@ -8,6 +8,8 @@
 #   HUB_ROOT        boards root                  (default ~/canvas/boards)
 #   HUB_PORT        loopback port                (default 8792)
 #   HUB_ALLOW_HOST  extra Host names, comma list (default canvas.makko.world)
+#   HUB_LANG        ko, en or zh-CN; empty follows each browser and LANG
+#                                                (default ko)
 #   HUB_LOG         log file                     (default ~/Library/Logs/html-canvas.log)
 #   NODE_BIN        node executable              (default: `command -v node`)
 set -eu
@@ -17,6 +19,7 @@ LABEL=${HUB_LABEL:-world.makko.html-canvas}
 ROOT=${HUB_ROOT:-$HOME/canvas/boards}
 PORT=${HUB_PORT:-8792}
 ALLOW=${HUB_ALLOW_HOST:-canvas.makko.world}
+LANG_ARG=${HUB_LANG-ko}
 LOG=${HUB_LOG:-$HOME/Library/Logs/html-canvas.log}
 NODE=${NODE_BIN:-$(command -v node)}
 PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
@@ -41,6 +44,7 @@ cat > "$PLIST" <<PLIST
     <string>$(xml "$ROOT")</string>
     <string>--port</string><string>$(xml "$PORT")</string>
     <string>--allow-host</string><string>$(xml "$ALLOW")</string>
+$( [ -n "$LANG_ARG" ] && printf '    <string>--lang</string><string>%s</string>\n' "$(xml "$LANG_ARG")" )
   </array>
   <key>WorkingDirectory</key><string>$(xml "$APP_DIR")</string>
   <key>RunAtLoad</key><true/>

@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HTML 画布</title>
+<meta name="canvas-lang" content="">
+<title data-i18n="app.title">HTML 画布</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -30,74 +31,79 @@
   <button type="button" class="strip-mode" id="strip-mode" hidden></button>
 </header>
 
-<nav id="review-tools" aria-label="评审" hidden>
-  <button type="button" id="copy-feedback" aria-label="复制反馈" title="复制文件名、选择和批注，粘贴给 AI">
+<nav id="review-tools" aria-label="评审" data-i18n-attr="aria-label:review.label" hidden>
+  <button type="button" id="copy-feedback" aria-label="复制反馈" title="复制文件名、选择和批注，粘贴给 AI" data-i18n-attr="aria-label:review.copy;title:review.copyTip">
     <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
       <rect x="6.25" y="6.25" width="9" height="9" rx="2"/>
       <path d="M11.5 4.1V4A1.5 1.5 0 0 0 10 2.5H4A1.5 1.5 0 0 0 2.5 4v6a1.5 1.5 0 0 0 1.5 1.5h.1" stroke-linecap="round"/>
     </svg>
-    <span>复制反馈</span>
+    <span data-i18n="review.copy">复制反馈</span>
   </button>
-  <button type="button" id="review-start">逐张看 →</button>
+  <button type="button" id="review-start" data-i18n="review.start">逐张看 →</button>
 </nav>
 <div id="viewer" hidden>
-  <button id="viewer-back" type="button">← 返回画布</button>
+  <button id="viewer-back" type="button" data-i18n="viewer.back">← 返回画布</button>
   <span id="viewer-title"></span><span id="viewer-size"></span>
   <div id="viewer-nav">
-    <button id="viewer-prev" aria-label="上一张" type="button">‹</button>
+    <button id="viewer-prev" aria-label="上一张" data-i18n-attr="aria-label:viewer.prev" type="button">‹</button>
     <span id="viewer-page"></span>
-    <button id="viewer-next" aria-label="下一张" type="button">›</button>
+    <button id="viewer-next" aria-label="下一张" data-i18n-attr="aria-label:viewer.next" type="button">›</button>
   </div>
   <div id="viewer-actions">
-    <button data-status="adopt" type="button">采纳</button>
-    <button data-status="reject" type="button">弃用</button>
-    <button data-status="keep" type="button">保留</button>
+    <button data-status="adopt" type="button" data-i18n="status.adopt">采纳</button>
+    <button data-status="reject" type="button" data-i18n="status.reject">弃用</button>
+    <button data-status="keep" type="button" data-i18n="status.keep">保留</button>
     <button id="viewer-note" type="button">批注</button>
   </div><kbd>Esc</kbd>
 </div>
 
-<div class="toolbar" id="toolbar" role="toolbar" aria-label="画布控制">
-  <button class="tool" id="zoom-out" type="button" data-tip="缩小" aria-label="缩小">
+<div class="toolbar" id="toolbar" role="toolbar" aria-label="画布控制" data-i18n-attr="aria-label:tool.label">
+  <button class="tool" id="zoom-out" type="button" data-tip="缩小" aria-label="缩小" data-i18n-attr="data-tip:tool.zoomOut;aria-label:tool.zoomOut">
     <svg viewBox="0 0 16 16"><path d="M4 8h8"></path></svg>
   </button>
-  <button class="tool tool-zoom" id="zoom-label" type="button" data-tip="恢复 100%" aria-label="缩放比例">100%</button>
-  <button class="tool" id="zoom-in" type="button" data-tip="放大" aria-label="放大">
+  <button class="tool tool-zoom" id="zoom-label" type="button" data-tip="恢复 100%" aria-label="缩放比例" data-i18n-attr="data-tip:tool.zoomReset;aria-label:tool.zoomLevel">100%</button>
+  <button class="tool" id="zoom-in" type="button" data-tip="放大" aria-label="放大" data-i18n-attr="data-tip:tool.zoomIn;aria-label:tool.zoomIn">
     <svg viewBox="0 0 16 16"><path d="M8 4v8M4 8h8"></path></svg>
   </button>
   <span class="tool-sep"></span>
-  <button class="tool" id="tool-fit" type="button" data-tip="适应屏幕（F）" aria-label="适应屏幕">
+  <button class="tool" id="tool-fit" type="button" data-tip="适应屏幕（F）" aria-label="适应屏幕" data-i18n-attr="data-tip:tool.fitTip;aria-label:tool.fit">
     <svg viewBox="0 0 16 16"><path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10"></path></svg>
   </button>
-  <button class="tool" id="tool-reset" type="button" data-tip="重置布局" aria-label="重置布局">
+  <button class="tool" id="tool-reset" type="button" data-tip="重置布局" aria-label="重置布局" data-i18n-attr="data-tip:tool.reset;aria-label:tool.reset">
     <svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6"></path><path d="M11.6 1.9v2.8h2.8"></path></svg>
   </button>
   <button class="tool" id="tool-notes" type="button" data-tip="隐藏批注（N）" aria-label="隐藏批注" aria-pressed="false">
     <svg viewBox="0 0 16 16"><path d="M3.5 2.5h9a1 1 0 0 1 1 1v6.2L10.2 13H3.5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z"></path><path d="M9.5 13v-3a.5.5 0 0 1 .5-.5h3"></path><path d="M5.5 6h5M5.5 8.5h3"></path></svg>
   </button>
   <span class="tool-sep"></span>
-  <button class="tool" id="tool-import" type="button" data-tip="导入 HTML" aria-label="导入 HTML">
+  <button class="tool" id="tool-import" type="button" data-tip="导入 HTML" aria-label="导入 HTML" data-i18n-attr="data-tip:tool.import;aria-label:tool.import">
     <svg viewBox="0 0 16 16"><path d="M8 10V3M5.5 5.5 8 3l2.5 2.5M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"></path></svg>
   </button>
-  <button class="tool" id="tool-export" type="button" data-tip="导出快照" aria-label="导出快照">
+  <button class="tool" id="tool-export" type="button" data-tip="导出快照" aria-label="导出快照" data-i18n-attr="data-tip:tool.export;aria-label:tool.export">
     <svg viewBox="0 0 16 16"><path d="M8 3v7M5.5 7.5 8 10l2.5-2.5M3 10.5v2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-2"></path></svg>
   </button>
   <span class="tool-sep"></span>
-  <button class="tool" id="tool-help" type="button" data-tip="操作说明" aria-label="操作说明" aria-expanded="false">
+  <button class="tool" id="tool-help" type="button" data-tip="操作说明" aria-label="操作说明" aria-expanded="false" data-i18n-attr="data-tip:tool.help;aria-label:tool.help">
     <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"></circle><path d="M6.4 6.3a1.7 1.7 0 1 1 2.4 1.5c-.5.3-.8.6-.8 1.2"></path><circle cx="8" cy="11.3" r="0.6" fill="currentColor" stroke="none"></circle></svg>
+  </button>
+  <button class="tool" id="tool-lang" type="button" data-tip="语言" aria-label="语言" aria-haspopup="menu" aria-expanded="false" data-i18n-attr="data-tip:tool.language;aria-label:tool.language">
+    <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5"></circle><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.4 2.3 5.5S9.6 11.9 8 13.5M8 2.5C6.4 4.1 5.7 5.9 5.7 8s.7 3.9 2.3 5.5"></path></svg>
   </button>
 </div>
 
 <div class="help" id="help" hidden>
-  <p><b>滚轮</b> 以指针为中心缩放，<b>拖拽空白处</b> 平移</p>
-  <p><b>拖拽卡片</b> 移动位置，离线时需导出保存</p>
-  <p><b>双击预览</b> 进入交互，<b>Esc</b> 或点击外部退出</p>
-  <p><b>批注</b> 先点卡片上的“批注”，再点预览里的位置</p>
-  <p><b>拖入文件</b> 导入 HTML，<b>导出</b> 保存快照</p>
-  <p><b>复制反馈</b> 把选择和批注粘贴给 AI</p>
-  <p class="help-keys">F 适应 · N 显示/隐藏批注 · 1 画布原始比例 · 空格+拖拽 平移 · Delete 删除批注</p>
+  <p data-i18n-rich="help.zoom"><b>滚轮</b> 以指针为中心缩放，<b>拖拽空白处</b> 平移</p>
+  <p data-i18n-rich="help.drag"><b>拖拽卡片</b> 移动位置，离线时需导出保存</p>
+  <p data-i18n-rich="help.open"><b>双击预览</b> 进入交互，<b>Esc</b> 或点击外部退出</p>
+  <p data-i18n-rich="help.note"><b>批注</b> 先点卡片上的“批注”，再点预览里的位置</p>
+  <p data-i18n-rich="help.files"><b>拖入文件</b> 导入 HTML，<b>导出</b> 保存快照</p>
+  <p data-i18n-rich="help.copy"><b>复制反馈</b> 把选择和批注粘贴给 AI</p>
+  <p class="help-keys" data-i18n="help.keys">F 适应 · N 显示/隐藏批注 · 1 画布原始比例 · 空格+拖拽 平移 · Delete 删除批注</p>
 </div>
 
-<div class="minimap" id="minimap" aria-label="小地图">
+<div class="lang-menu" id="lang-menu" role="menu" aria-labelledby="tool-lang" hidden></div>
+
+<div class="minimap" id="minimap" aria-label="小地图" data-i18n-attr="aria-label:minimap.label">
   <div class="mini-inner" id="mini-inner"></div>
 </div>
 
@@ -123,38 +129,39 @@
   </svg>
   <p class="empty-title" id="empty-title"></p>
   <p class="empty-text" id="empty-text"></p>
-  <button class="btn" id="empty-import" type="button">导入 HTML</button>
-  <button class="btn" id="empty-retry" type="button" hidden>重试</button>
+  <button class="btn" id="empty-import" type="button" data-i18n="tool.import">导入 HTML</button>
+  <button class="btn" id="empty-retry" type="button" data-i18n="empty.retry" hidden>重试</button>
 </div>
 
 <dialog id="feedback-dialog" aria-labelledby="feedback-title">
-  <h2 id="feedback-title">复制评审反馈</h2>
-  <p>浏览器未允许自动复制，请手动复制下方内容。</p>
-  <textarea readonly rows="9" aria-label="评审反馈" id="feedback-text"></textarea>
-  <form class="dialog-actions" method="dialog"><button>关闭</button></form>
+  <h2 id="feedback-title" data-i18n="copy.title">复制评审反馈</h2>
+  <p data-i18n="copy.manual">浏览器未允许自动复制，请手动复制下方内容。</p>
+  <textarea readonly rows="9" aria-label="评审反馈" data-i18n-attr="aria-label:copy.field" id="feedback-text"></textarea>
+  <form class="dialog-actions" method="dialog"><button data-i18n="copy.close">关闭</button></form>
 </dialog>
 
 <dialog id="conflict" aria-labelledby="conflict-title">
-  <h2 id="conflict-title">画布有新改动</h2>
+  <h2 id="conflict-title" data-i18n="conflict.title">画布有新改动</h2>
   <p id="conflict-text"></p>
   <div class="dialog-actions">
-    <button id="conflict-remote" type="button" autofocus>加载最新画布</button>
-    <button id="conflict-local" type="button">保留本次修改</button>
+    <button id="conflict-remote" type="button" data-i18n="conflict.remote" autofocus>加载最新画布</button>
+    <button id="conflict-local" type="button" data-i18n="conflict.local">保留本次修改</button>
   </div>
 </dialog>
 
 <form id="note-editor" hidden>
-  <textarea aria-label="批注内容" id="note-input" maxlength="2000" placeholder="写下你的意见…" rows="3"></textarea>
+  <textarea aria-label="批注内容" id="note-input" maxlength="2000" placeholder="写下你的意见…" data-i18n-attr="aria-label:note.label;placeholder:note.placeholder" rows="3"></textarea>
   <div class="dialog-actions">
-    <button type="button" id="note-cancel">取消</button>
-    <button type="submit" id="note-save">保存批注</button>
+    <button type="button" id="note-cancel" data-i18n="note.cancel">取消</button>
+    <button type="submit" id="note-save" data-i18n="note.save">保存批注</button>
   </div>
 </form>
 
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<div class="drop" id="drop" hidden>松开鼠标，导入 HTML 文件</div>
+<div class="drop" id="drop" data-i18n="drop.hint" hidden>松开鼠标，导入 HTML 文件</div>
 <input type="file" id="picker" accept=".html,.htm,text/html" multiple hidden>
 
+<script src="i18n.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
