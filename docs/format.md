@@ -37,6 +37,8 @@ Start `html-canvas ./prototypes --reuse --no-open` to reuse an existing server f
 | `POST /api/update` | Applies review changes to the specified revision. Returns the fresh board. |
 | `GET /api/export` | Downloads a self-contained HTML snapshot. |
 
+Under `html-canvas hub`, every route above lives below `/b/<name>/` (for example `/b/search/api/board`), and `GET /api/boards` lists the boards with `name`, `path`, `missing`, `updated`, `frames`, `decisions` and `notes`.
+
 Send only changed fields. Send both `x` and `y` together, or set both to `null` to restore automatic layout. A supplied `notes` array replaces the entire array for that frame. Re-read the board on HTTP 409 and resolve conflicts before retrying. Other errors include a human-readable `error` in the response body.
 
 ```json

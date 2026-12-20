@@ -1,13 +1,14 @@
 #!/usr/bin/env node
 import { spawn } from 'node:child_process';
 import { lstat, mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findRunningServer, startServer } from '../lib/server.mjs';
 import { createStore } from '../lib/store.mjs';
 import { buildPortable, readPortable } from '../lib/portable.mjs';
 import { feedback } from '../lib/review.mjs';
 import { writeDemo } from '../examples/sidebar/index.mjs';
+import { addBoard, boardPath, listBoards, removeBoard, startHub } from '../lib/hub.mjs';
 
 const help = `HTML Canvas — review local HTML prototypes
 
@@ -17,7 +18,75 @@ const help = `HTML Canvas — review local HTML prototypes
   html-canvas feedback [folder | snapshot.html]          Print Markdown for a coding agent
   html-canvas export [folder] --out review.html          Save a new standalone review
   html-canvas export --blank --out canvas.html           Make an empty, portable canvas
-  html-canvas --help | --version`;
+  html-canvas hub [boards-root] [--port N] [--allow-host H]  Serve every board in one place
+  html-canvas hub add <name> <folder> [--force]          Register a board (link it into the root)
+  html-canvas hub rm <name>                              Unregister a board (removes the link only)
+  html-canvas hub list                                   Show registered boards
+  html-canvas --help | --version
+
+  hub add/rm/list use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
+  The printed board URL uses --url, $HTML_CANVAS_HUB_URL, "url" in <root>/.hub.json
+  or http://127.0.0.1:8792.`;
+
+const defaultHubRoot = () => process.env.HTML_CANVAS_HUB_ROOT || join(homedir(), 'canvas', 'boards');
+
+function parsePort(value) {
+  if (!/^\d+$/.test(value || '') || Number(value) > 65535) throw new Error('Expected a port from 0 to 65535.');
+  return Number(value);
+}
+
+function hubOptions(args) {
+  const sub = ['add', 'rm', 'list'].includes(args[0]) ? args.shift() : 'serve';
+  const opts = { sub, port: 8792, allowHosts: [], positional: [] };
+  while (args.length) {
+    const flag = args.shift();
+    if (flag === '--port' && sub === 'serve') opts.port = parsePort(args.shift());
+    else if (flag === '--allow-host' && sub === 'serve') {
+      const host = args.shift();
+      if (!host || host.startsWith('-')) throw new Error('Specify a host name after --allow-host.');
+      opts.allowHosts.push(...host.split(',').filter(Boolean));
+    } else if (flag === '--root' && sub !== 'serve') opts.root = args.shift();
+    else if (flag === '--url' && sub !== 'serve') opts.url = args.shift();
+    else if (flag === '--force' && sub === 'add') opts.force = true;
+    else if (flag.startsWith('-')) throw new Error('Unexpected argument ' + flag);
+    else opts.positional.push(flag);
+  }
+  const expected = { serve: [0, 1], add: [2, 2], rm: [1, 1], list: [0, 0] }[sub];
+  if (opts.positional.length < expected[0] || opts.positional.length > expected[1]) {
+    throw new Error({ serve: 'Usage: html-canvas hub [boards-root]', add: 'Usage: html-canvas hub add <name> <folder>',
+      rm: 'Usage: html-canvas hub rm <name>', list: 'Usage: html-canvas hub list' }[sub]);
+  }
+  if (sub === 'serve' && opts.positional[0]) opts.root = opts.positional[0];
+  opts.root = resolve(opts.root || defaultHubRoot());
+  return opts;
+}
+
+async function hub(args) {
+  const opts = hubOptions(args);
+  let saved;
+  try { saved = JSON.parse(await readFile(join(opts.root, '.hub.json'), 'utf8')).url; } catch {}
+  const base = String(opts.url || process.env.HTML_CANVAS_HUB_URL || saved || 'http://127.0.0.1:8792').replace(/\/+$/, '');
+  if (opts.sub === 'add') {
+    const [name, folder] = opts.positional;
+    const { target } = await addBoard(opts.root, name, folder, { force: opts.force });
+    return console.log(base + boardPath(name) + '\n' + target);
+  }
+  if (opts.sub === 'rm') {
+    await removeBoard(opts.root, opts.positional[0]);
+    return console.log('Removed ' + opts.positional[0]);
+  }
+  if (opts.sub === 'list') {
+    for (const b of await listBoards(opts.root)) {
+      console.log([b.name, b.missing ? 'missing' : base + boardPath(b.name), b.target].join('\t'));
+    }
+    return;
+  }
+  const server = await startHub({ root: opts.root, port: opts.port, allowHosts: opts.allowHosts });
+  console.log('HTML Canvas hub  ' + server.url + '\n' + opts.root);
+  const close = () => server.close().catch(err => console.error(err.message));
+  process.once('SIGINT', close);
+  process.once('SIGTERM', close);
+}
 
 function options(args) {
   const action = ['feedback', 'export', 'url'].includes(args[0]) ? args.shift() : 'serve';
@@ -28,9 +97,7 @@ function options(args) {
     else if (action === 'serve' && flag === '--no-open') opts.open = false;
     else if (action === 'serve' && flag === '--reuse') opts.reuse = true;
     else if (action === 'serve' && flag === '--port') {
-      const port = args.shift();
-      if (!/^\d+$/.test(port) || Number(port) > 65535) throw new Error('Expected a port from 0 to 65535.');
-      opts.port = Number(port);
+      opts.port = parsePort(args.shift());
     } else if (action === 'export' && flag === '--blank') opts.blank = true;
     else if (action === 'export' && flag === '--out') {
       opts.output = args.shift();
@@ -59,6 +126,7 @@ async function main(args) {
     const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
     return console.log(pkg.version);
   }
+  if (args[0] === 'hub') return hub(args.slice(1));
   const opts = options(args);
   let root = resolve(opts.folder || 'prototypes');
   if (opts.action === 'feedback') {

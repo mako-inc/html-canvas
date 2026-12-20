@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 330" width="1240" height="330" font-family="-apple-system, 'Apple SD Gothic Neo', 'Segoe UI', sans-serif">
+  <style>
+    .box { fill: #ffffff; stroke: #c9c9c4; stroke-width: 1.5; }
+    .mac { fill: #f2f6ff; stroke: #9db6e8; stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .t { font-size: 15px; font-weight: 600; fill: #1d1d1f; }
+    .s { font-size: 12px; fill: #5f5f66; }
+    .back { font-size: 13px; fill: #1e8e3e; font-weight: 600; }
+    .a { stroke: #0a66d8; stroke-width: 2; fill: none; marker-end: url(#blue); }
+    .r { stroke: #1e8e3e; stroke-width: 2; fill: none; stroke-dasharray: 6 4; marker-end: url(#green); }
+  </style>
+  <defs>
+    <marker id="blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0a66d8"/></marker>
+    <marker id="green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1e8e3e"/></marker>
+  </defs>
+  <rect width="1240" height="330" fill="#fafaf8"/>
+  <rect class="mac" x="10" y="16" width="710" height="190" rx="14"/>
+  <text class="s" x="26" y="38">Mac mini</text>
+  <rect class="box" x="26" y="50" width="210" height="140" rx="10"/>
+  <text class="t" x="42" y="80">워커 워크트리</text>
+  <text class="s" x="42" y="106">prototypes/&lt;주제&gt;/</text>
+  <text class="s" x="42" y="126">*.html</text>
+  <text class="s" x="42" y="146">.html-canvas/state.json</text>
+  <text class="s" x="42" y="166">.html-canvas/feedback.md</text>
+  <rect class="box" x="266" y="50" width="210" height="140" rx="10"/>
+  <text class="t" x="282" y="80">~/canvas/boards</text>
+  <text class="s" x="282" y="106">&lt;이름&gt; = 심볼릭 링크</text>
+  <text class="s" x="282" y="126">hub add / rm / list</text>
+  <rect class="box" x="506" y="50" width="210" height="140" rx="10"/>
+  <text class="t" x="522" y="80">허브 서버</text>
+  <text class="s" x="522" y="106">127.0.0.1:8792</text>
+  <text class="s" x="522" y="126">/ 보드 목록</text>
+  <text class="s" x="522" y="146">/b/&lt;이름&gt;/ 뷰어</text>
+  <text class="s" x="522" y="166">LaunchAgent (KeepAlive)</text>
+  <rect class="box" x="766" y="50" width="210" height="140" rx="10"/>
+  <text class="t" x="782" y="80">Cloudflare</text>
+  <text class="s" x="782" y="106">Tunnel + Access</text>
+  <text class="s" x="782" y="126">canvas.makko.world</text>
+  <rect class="box" x="1006" y="50" width="210" height="140" rx="10"/>
+  <text class="t" x="1022" y="80">MacBook 브라우저</text>
+  <text class="s" x="1022" y="106">보드 목록에서 열기</text>
+  <text class="s" x="1022" y="126">결정 · 핀 댓글</text>
+  <path class="a" d="M264 120 H238"/>
+  <path class="a" d="M504 120 H478"/>
+  <path class="a" d="M1004 120 H978"/>
+  <path class="a" d="M764 120 H718"/>
+  <path class="r" d="M1111 190 V250 H131 V194"/>
+  <text class="back" x="151" y="278">결정·핀 댓글 저장 → POST /b/&lt;이름&gt;/api/update → 링크된 보드 폴더의 .html-canvas/state.json · feedback.md 에 바로 기록</text>
+  <text class="s" x="151" y="302">요청 방향은 파란 화살표(브라우저 → Cloudflare → 허브 → 링크 → 폴더). 워커는 html-canvas feedback &lt;폴더&gt; 로 그대로 읽습니다.</text>
+</svg>
