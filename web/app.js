@@ -868,7 +868,7 @@
   function apiBoard(fresh) {
     var headers = { Accept: 'application/json' };
     if (!fresh && state.board.revision) headers['If-None-Match'] = '"' + state.board.revision + '"';
-    return fetch('/api/board', { headers: headers }).then(function (res) {
+    return fetch('api/board', { headers: headers }).then(function (res) {
       if (res.status === 304) return null;
       if (!res.ok) return readError(res).then(function (msg) { throw new Error(msg); });
       return res.json();
@@ -894,7 +894,7 @@
   var saver = createSaver({
     post: function (payload) {
       if (STANDALONE) return Promise.resolve(state.board);
-      return apiPost('/api/update', payload);
+      return apiPost('api/update', payload);
     },
     reload: function () { return apiBoard(true); },
     getRevision: function () { return state.board.revision; },
@@ -977,7 +977,7 @@
     if (STANDALONE) return;
     if (typeof EventSource === 'undefined') { startPolling(); return; }
     try {
-      source = new EventSource('/api/events');
+      source = new EventSource('api/events');
       source.onopen = function () { setConn('online'); };
       source.onmessage = function (event) {
         var rev = String(event.data || '').trim();
@@ -1713,7 +1713,7 @@
       if (!usable.length) return;
       if (STANDALONE) { importLocal(usable); return; }
       if (!await saver.flush()) return;
-      return apiPost('/api/import', { files: usable }).then(function (board) {
+      return apiPost('api/import', { files: usable }).then(function (board) {
         applyBoard(board);
         fitAll();
         setConn('online');
@@ -1785,7 +1785,7 @@
       if (!ok) return;
       if (STANDALONE) { downloadSnapshot(); return; }
       var a = el('a');
-      a.href = '/api/export';
+      a.href = 'api/export';
       a.rel = 'noopener';
       d.body.appendChild(a);
       a.click();

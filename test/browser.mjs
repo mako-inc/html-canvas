@@ -503,3 +503,44 @@ test('Escape handled inside a prototype closes its modal before exiting the view
   await page.keyboard.press('Escape');
   await page.locator('#viewer').waitFor({ state: 'hidden' });
 });
+
+test('a board opened through the hub saves decisions and notes into its linked folder and refreshes live', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-hub-e2e-'));
+  const folder = join(dir, 'worker', 'prototypes', 'search');
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  await (await import('node:fs/promises')).mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'A.html'), '<title>A</title><button>Try</button>');
+  await addBoard(join(dir, 'boards'), 'search', folder);
+  hub = await startHub({ root: join(dir, 'boards'), port: 0 });
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 } })).newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(hub.url);
+  await page.getByRole('link', { name: 'search' }).click();
+  assert.equal(new URL(page.url()).pathname, '/b/search/');
+  await visibleFrames(page, 1);
+  const frame = page.locator('.frame').first();
+  const saved = page.waitForResponse(res => res.url().endsWith('/b/search/api/update') && res.status() === 200);
+  await frame.locator('.chip-adopt').click();
+  await saved;
+  await frame.locator('.chip-note').click();
+  await frame.locator('.frame-view').click();
+  await page.locator('#note-input').fill('허브에서 남긴 댓글');
+  const posted = apiSave(page);
+  await page.locator('#note-save').click();
+  await posted;
+  const state = JSON.parse(await readFile(join(folder, '.html-canvas', 'state.json'), 'utf8'));
+  assert.equal(state.frames['A.html'].status, 'adopt');
+  assert.ok((await readFile(join(folder, '.html-canvas', 'feedback.md'), 'utf8')).includes('허브에서 남긴 댓글'));
+  await writeFile(join(folder, 'B.html'), '<title>B</title><p>new</p>');
+  await visibleFrames(page, 2);
+});

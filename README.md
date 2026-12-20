@@ -103,6 +103,30 @@ A reviewer can open `review.html` in a browser, then use **保存副本** to sav
 
 **Share carefully.** Exports contain all prototype source and comments. Use trusted, self-contained UTF-8 `.html` or `.htm` files with inline CSS, scripts and images. Relative assets, sign-in flows and same-origin storage may fail. The server listens on `127.0.0.1`. Sandboxed previews can run scripts and may still make network requests.
 
+## Review many boards from another computer
+
+`html-canvas hub` serves every board linked into one folder from a single loopback server. Each board opens the usual viewer at `/b/<name>/`, and decisions and comments are written straight into that board's own `.html-canvas/` folder, so `html-canvas feedback <folder>` keeps working.
+
+```sh
+html-canvas hub add search ~/work/app/prototypes/search   # link a board, print its URL
+html-canvas hub list                                       # name, URL, linked folder
+html-canvas hub rm search                                  # remove the link only
+html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
+```
+
+- The boards root defaults to `~/canvas/boards` (or `--root`, `$HTML_CANVAS_HUB_ROOT`). Each entry is a symbolic link to a real board folder. A link whose folder is gone shows as missing; the hub keeps running.
+- The first page lists every board with its last change and its prototype, decision and comment counts.
+- The hub binds to `127.0.0.1` only. Put a tunnel with access control (for example Cloudflare Tunnel with Access) in front of it and pass its host name with `--allow-host` so requests carrying that `Host` and `Origin` are accepted. Previews stay in the same sandbox as the local viewer.
+- `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
+
+To keep the hub running on macOS, check out a fixed commit somewhere other than your working copy and install a LaunchAgent from it. See [docs/hub.md](docs/hub.md) for updating it.
+
+```sh
+git clone https://github.com/mako-inc/html-canvas.git ~/canvas/app
+git -C ~/canvas/app checkout <commit>
+~/canvas/app/scripts/hub/install-launchagent.sh ~/canvas/app
+```
+
 <details>
 <summary>More CLI options, tests and artwork</summary>
 
