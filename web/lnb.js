@@ -3,9 +3,15 @@
  * adds a collapsible list of every board on the left; on the hub's own list
  * page it only marks boards with new prototypes.
  *
- * A board is unread when its prototype files changed (the hub's "changed",
- * which ignores decisions and notes) after this browser last had it open.
- * Times compared are the hub's own, so the browser clock does not matter.
+ * Whether a board is unread comes from the hub (GET /api/boards "unread":
+ * its prototype files changed after the owner last had it open), so every
+ * browser and the menu bar app agree. Opening a board tells the hub
+ * (POST /b/<name>/api/seen). Times are the hub's own.
+ *
+ * Before the hub kept this, each browser kept its own list in localStorage.
+ * The first time a browser finds the hub without any seen time, it hands that
+ * list over once (POST /api/seen), taking boards it never listed as read the
+ * way the old first visit did.
  * Board names are written with textContent only.
  */
 (function (global) {
@@ -14,6 +20,7 @@
   var d = document;
   var I18N = global.__CANVAS_I18N__ || null;
   var SEEN_KEY = 'html-canvas.seen';
+  var MOVED_KEY = 'html-canvas.seen.moved';
   var COLLAPSED_KEY = 'html-canvas.lnb.collapsed';
   var SCROLL_KEY = 'html-canvas.lnb.scroll';
   var POLL_MS = 30000;
@@ -37,30 +44,41 @@
 
   /* ------------------------------ seen and unread ----------------------------- */
 
-  // { boards: { name: changed } }. The first visit takes every board as read.
-  function loadSeen(list) {
-    var seen = null;
-    try { seen = JSON.parse(read('localStorage', SEEN_KEY)); } catch (e) { seen = null; }
-    if (!seen || typeof seen.boards !== 'object' || !seen.boards) {
-      seen = { boards: {} };
-      (list || []).forEach(function (b) { if (b.changed) seen.boards[b.name] = b.changed; });
-      write('localStorage', SEEN_KEY, JSON.stringify(seen));
+  function post(path, body) {
+    return fetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify(body || {}),
+    }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    });
+  }
+
+  // The one-time hand-over of this browser's old seen list. Resolves to true
+  // when the hub took something, so the caller reads the list again.
+  function moveSeen(list) {
+    if (read('localStorage', MOVED_KEY)) return Promise.resolve(false);
+    var hubHasSome = list.some(function (b) { return b.seenAt; });
+    var old = null;
+    try { old = JSON.parse(read('localStorage', SEEN_KEY)); } catch (e) { old = null; }
+    var mine = old && typeof old.boards === 'object' && old.boards ? old.boards : {};
+    var boards = {};
+    var count = 0;
+    if (!hubHasSome) {
+      list.forEach(function (b) {
+        var at = typeof mine[b.name] === 'string' ? mine[b.name] : b.changed;
+        if (!b.missing && at) { boards[b.name] = at; count++; }
+      });
     }
-    return seen;
+    if (!count) { write('localStorage', MOVED_KEY, '1'); return Promise.resolve(false); }
+    return post('/api/seen', { boards: boards }).then(function () {
+      write('localStorage', MOVED_KEY, '1');
+      return true;
+    });
   }
 
-  function markSeen(name, changed) {
-    if (!name || !changed) return;
-    var seen = loadSeen([]);
-    if (seen.boards[name] && seen.boards[name] >= changed) return;
-    seen.boards[name] = changed;
-    write('localStorage', SEEN_KEY, JSON.stringify(seen));
-  }
-
-  function isUnread(board, seen, current) {
-    if (!board || board.missing || !board.changed || board.name === current) return false;
-    var last = seen.boards[board.name];
-    return !last || board.changed > last;
+  function isUnread(board, current) {
+    return !!board && !board.missing && board.name !== current && board.unread === true;
   }
 
   /* ---------------------------------- format --------------------------------- */
@@ -87,11 +105,17 @@
     });
   }
 
-  function fetchBoards() {
+  function fetchList() {
     return fetch('/api/boards', { headers: { Accept: 'application/json' } }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (list) { return Array.isArray(list) ? list : []; });
+  }
+
+  function fetchBoards() {
+    return fetchList().then(function (list) {
+      return moveSeen(list).then(function (moved) { return moved ? fetchList() : list; }, function () { return list; });
+    });
   }
 
   /* ------------------------------- board sidebar ------------------------------ */
@@ -146,7 +170,6 @@
     function render() {
       labels();
       if (!boards) return;
-      var seen = loadSeen(boards);
       var now = Date.now();
       var scroll = listEl.scrollTop;
       listEl.textContent = '';
@@ -163,7 +186,7 @@
         name.className = 'lnb-name';
         name.textContent = b.name;
         var dot = d.createElement('span');
-        if (isUnread(b, seen, current)) {
+        if (isUnread(b, current)) {
           dot.className = 'lnb-dot';
           dot.setAttribute('role', 'img');
           dot.setAttribute('aria-label', t('hub.unread'));
@@ -203,14 +226,23 @@
       listEl.scrollTop = scroll;
     }
 
+    // Opening the board marks it read; so does a change that arrives while
+    // it is on screen.
+    var opened = false;
+    function markSeen(mine) {
+      if (!mine || mine.missing || d.hidden || (opened && !mine.unread)) return Promise.resolve();
+      opened = true;
+      return post('api/seen', {}).then(function (res) {
+        mine.seenAt = res.seenAt;
+        mine.unread = false;
+      }, function () { opened = false; });
+    }
+
     function update() {
       return fetchBoards().then(function (list) {
         boards = list;
-        loadSeen(list);
-        var mine = list.filter(function (b) { return b.name === current; })[0];
-        if (mine && !d.hidden) markSeen(current, mine.changed);
-        render();
-      }).catch(function () { /* keep the last list */ });
+        return markSeen(list.filter(function (b) { return b.name === current; })[0]);
+      }).then(render).catch(function () { /* keep the last list */ });
     }
 
     toggle.addEventListener('click', function () { setCollapsed(!collapsed, true); });
@@ -232,7 +264,6 @@
     });
     d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
     global.addEventListener('storage', function (event) {
-      if (event.key === SEEN_KEY) render();
       if (event.key === COLLAPSED_KEY && (event.newValue === '1') !== collapsed) setCollapsed(event.newValue === '1', false);
     });
     new MutationObserver(render).observe(root, { attributes: true, attributeFilter: ['lang'] });
@@ -245,27 +276,22 @@
 
   /* ------------------------------ hub list page ------------------------------- */
 
+  // The page arrives with the hub's dots; keep them current.
   function hubPage() {
     function apply(list) {
-      var seen = loadSeen(list);
       d.querySelectorAll('tr[data-board]').forEach(function (row) {
-        var b = { name: row.dataset.board, changed: row.dataset.changed };
-        list.forEach(function (x) { if (x.name === b.name && x.changed) { b.changed = x.changed; row.dataset.changed = x.changed; } });
+        var b = list.filter(function (x) { return x.name === row.dataset.board; })[0];
+        if (!b) return;
+        if (b.changed) row.dataset.changed = b.changed;
         var dot = row.querySelector('.unread');
-        if (dot) dot.hidden = !isUnread(b, seen, null);
-      });
-    }
-    function rows() {
-      return Array.prototype.map.call(d.querySelectorAll('tr[data-board]'), function (row) {
-        return { name: row.dataset.board, changed: row.dataset.changed };
+        if (dot) dot.hidden = !isUnread(b, null);
       });
     }
     function update() { fetchBoards().then(apply).catch(function () {}); }
-    apply(rows());
+    update();
     // Coming back with the Back button shows a cached page; read again.
-    global.addEventListener('pageshow', function (event) { if (event.persisted) apply(rows()); });
+    global.addEventListener('pageshow', function (event) { if (event.persisted) update(); });
     d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
-    global.addEventListener('storage', function (event) { if (event.key === SEEN_KEY) apply(rows()); });
     setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
   }
 
