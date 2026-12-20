@@ -94,7 +94,7 @@ test('the webhook URL is kept in a private file and never read back', async t =>
 test('a press posts new and full feedback as JSON to the webhook', async t => {
   const { setWebhook, post, status, save } = await setup(t, { item: 7 });
   const hook = await fakeWebhook(t);
-  assert.deepEqual(await status(), { item: 7, pending: 0, sentAt: null });
+  assert.deepEqual(await status(), { item: 7, pending: 0, sentAt: null, trail: [] });
   const nothing = await post();
   assert.equal(nothing.status, 409);
   assert.equal((await nothing.json()).code, 'error.agentNothing');
@@ -124,7 +124,9 @@ test('a press posts new and full feedback as JSON to the webhook', async t => {
   assert.match(body.new_feedback, /^- 결정: 채택 \[adopt\] · `A\.html`\n- 새 메모 · `A\.html` \(25%, 50%\) \$\(touch/);
   assert.ok(body.new_feedback.includes('&lt;script&gt;'), 'note text is escaped like feedback.md');
   assert.match(body.feedback, /^# search\n[\s\S]*## 채택 \[adopt\] · `A\.html`/);
-  assert.deepEqual(await status(), { item: 7, pending: 0, sentAt: sent.sentAt });
+  const after = await status();
+  assert.deepEqual({ ...after, trail: undefined }, { item: 7, pending: 0, sentAt: sent.sentAt, trail: undefined });
+  assert.deepEqual(after.trail, [{ at: sent.sentAt, steps: [{ state: 'sent', at: sent.sentAt }] }]);
 
   // Something new within the cooldown is refused.
   await save([{ id: 'B.html', status: 'reject' }]);

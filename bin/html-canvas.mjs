@@ -9,7 +9,8 @@ import { buildPortable, portableLang, readPortable } from '../lib/portable.mjs';
 import { envLang, parseLang, setMessageLanguage, t } from '../lib/i18n.mjs';
 import { feedback } from '../lib/review.mjs';
 import { writeDemo } from '../examples/sidebar/index.mjs';
-import { addBoard, boardPath, listBoards, removeBoard, setBoard, startHub } from '../lib/hub.mjs';
+import { addBoard, boardPath, listBoards, removeBoard, setBoard, startHub, validName } from '../lib/hub.mjs';
+import { reportStatus } from '../lib/notify.mjs';
 
 const help = `HTML Canvas — review local HTML prototypes
 
@@ -24,6 +25,8 @@ const help = `HTML Canvas — review local HTML prototypes
   html-canvas hub set <name> --item N | --no-item        Change the board's Orca item
   html-canvas hub rm <name>                              Unregister a board (removes the link only)
   html-canvas hub list                                   Show registered boards
+  html-canvas hub status <name> --state received|routed|skipped [--text T] [--sent-at ISO]
+                                                         Report what an agent did with the board's last send
   html-canvas --help | --version
 
   --lang ko|en|zh-CN  Language of the viewer, hub, exports and feedback. The
@@ -34,7 +37,7 @@ const help = `HTML Canvas — review local HTML prototypes
                       "Send to agent" button. Kept in <root>/.hub.json. The
                       webhook URL is set on the hub page under Settings.
 
-  hub add/set/rm/list use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
+  hub add/set/rm/list/status use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
   The printed board URL uses --url, $HTML_CANVAS_HUB_URL, "url" in <root>/.hub.json
   or http://127.0.0.1:8792.`;
 
@@ -46,7 +49,7 @@ function parsePort(value) {
 }
 
 function hubOptions(args) {
-  const sub = ['add', 'set', 'rm', 'list'].includes(args[0]) ? args.shift() : 'serve';
+  const sub = ['add', 'set', 'rm', 'list', 'status'].includes(args[0]) ? args.shift() : 'serve';
   const opts = { sub, port: 8792, allowHosts: [], positional: [] };
   while (args.length) {
     const flag = args.shift();
@@ -62,14 +65,18 @@ function hubOptions(args) {
     else if (flag === '--force' && sub === 'add') opts.force = true;
     else if (flag === '--item' && (sub === 'add' || sub === 'set')) opts.item = args.shift() ?? '';
     else if (flag === '--no-item' && sub === 'set') opts.item = null;
+    else if (flag === '--state' && sub === 'status') opts.state = args.shift() ?? '';
+    else if (flag === '--text' && sub === 'status') opts.text = args.shift() ?? '';
+    else if (flag === '--sent-at' && sub === 'status') opts.sentAt = args.shift() ?? '';
     else if (flag.startsWith('-')) throw new Error('Unexpected argument ' + flag);
     else opts.positional.push(flag);
   }
-  const expected = { serve: [0, 1], add: [2, 2], set: [1, 1], rm: [1, 1], list: [0, 0] }[sub];
+  const expected = { serve: [0, 1], add: [2, 2], set: [1, 1], rm: [1, 1], list: [0, 0], status: [1, 1] }[sub];
   if (opts.positional.length < expected[0] || opts.positional.length > expected[1]) {
     throw new Error({ serve: 'Usage: html-canvas hub [boards-root]', add: 'Usage: html-canvas hub add <name> <folder>',
       set: 'Usage: html-canvas hub set <name> --item N | --no-item',
-      rm: 'Usage: html-canvas hub rm <name>', list: 'Usage: html-canvas hub list' }[sub]);
+      rm: 'Usage: html-canvas hub rm <name>', list: 'Usage: html-canvas hub list',
+      status: 'Usage: html-canvas hub status <name> --state received|routed|skipped [--text T] [--sent-at ISO]' }[sub]);
   }
   if (sub === 'serve' && opts.positional[0]) opts.root = opts.positional[0];
   opts.root = resolve(opts.root || defaultHubRoot());
@@ -95,6 +102,12 @@ async function hub(args) {
   if (opts.sub === 'rm') {
     await removeBoard(opts.root, opts.positional[0]);
     return console.log('Removed ' + opts.positional[0]);
+  }
+  if (opts.sub === 'status') {
+    const [name] = opts.positional;
+    if (!validName(name) || !(await listBoards(opts.root)).some(b => b.name === name)) throw new Error('Unknown board ' + name);
+    const step = await reportStatus(opts.root, name, { state: opts.state, text: opts.text, sentAt: opts.sentAt });
+    return console.log([name, step.state, 'sent ' + step.sentAt, step.text].filter(Boolean).join('\t'));
   }
   if (opts.sub === 'list') {
     for (const b of await listBoards(opts.root)) {

@@ -51,8 +51,39 @@ node ~/canvas/app/bin/html-canvas.mjs hub add <이름> "$PWD/prototypes/<주제>
   ```
 
   `item`은 `hub add/set --item`으로 정한 번호이고, 없으면 `null`입니다. 폴더 경로는 넣지 않습니다. 받는 쪽은 `hub list`로 확인합니다.
-- 결과는 버튼 옆에 "보냈어요" 또는 오류 문구로 나오고, 실패하면 버튼이 "다시 시도"로 바뀝니다. URL을 아직 넣지 않았으면 설정 위치를 알려 줍니다.
+- 보내면 아래 진행 패널에 "보냈어요"가 켜집니다(한 장씩 보기에서는 버튼 아래에 잠깐 나옵니다). 실패하면 버튼 아래에 오류 문구가 나오고 버튼이 "다시 시도"로 바뀝니다. URL을 아직 넣지 않았으면 설정 위치를 알려 줍니다.
 - 같은 보드는 10초에 한 번만 보냅니다. 등록된 보드만 보낼 수 있고, 요청은 다른 API와 같은 Host·Origin 검사를 거칩니다.
+
+### 보낸 뒤 진행 표시
+
+보내면 버튼 아래 오른쪽에 "에이전트 진행" 패널이 열리고, 보낸 건마다 단계가 세로 줄로 하나씩 켜집니다. 패널은 접어 둘 수 있고(브라우저가 기억), 아래 "지난 기록"에 이전에 보낸 건이 남습니다. 기록은 `~/canvas/boards/.hub-trail.json`(권한 0600, 보드마다 최근 10건)에 남아 새로고침해도 그대로입니다.
+
+| 단계 | 누가 쓰나 | 언제 |
+| --- | --- | --- |
+| 보냈어요 | 허브 | 웹훅이 요청을 받아 준 순간(2xx) |
+| 에이전트가 받았어요 | 에이전트(`hub status --state received`) | Bella가 웹훅으로 깨어나 피드백을 읽기 시작할 때 |
+| 워커에게 넘겼어요 | 에이전트(`--state routed`) | 워커에게 전달했을 때. `--text`에 누구에게 넘겼는지 |
+| 넘길 게 없어요 | 에이전트(`--state skipped`) | 넘길 일이 없을 때. `--text`에 이유 |
+| 새 시안이 올라왔어요 · N개 | 허브 | 보낸 뒤 시안 파일이 추가·수정되면. 바뀐 카드로 가는 링크가 붙습니다 |
+
+보드를 열어 둔 채로 시안 파일이 바뀌면 위쪽 가운데에 "새 시안이 올라왔어요 · N개" 띠가 뜨고(누를 때까지 남음), 바뀐 카드에 "새 시안" 리본이 붙습니다. "바뀐 시안 보기"를 누르면 그 카드들로 화면이 옮겨 가고, 카드를 누르면 리본이 사라집니다. 같은 순간 왼쪽 보드 목록도 다시 읽어 안 읽음 점과 시각이 화면과 맞습니다. 보드를 닫아 둔 사이에 올라온 시안은 다음에 열 때 같은 띠와 리본으로 한 번 알립니다.
+
+#### Bella 자동화 프롬프트에 넣을 명령
+
+웹훅 payload의 `board`, `sent_at`을 그대로 씁니다. Mac mini에서 실행합니다(허브가 꺼져 있어도 기록됩니다).
+
+```sh
+HC='node /Users/mako/canvas/app/bin/html-canvas.mjs'
+$HC hub status "<board>" --sent-at "<sent_at>" --state received
+$HC hub status "<board>" --sent-at "<sent_at>" --state routed --text "<워커 이름>에게 넘겼어요"
+$HC hub status "<board>" --sent-at "<sent_at>" --state skipped --text "<넘기지 않은 이유>"
+```
+
+- `--sent-at`을 빼면 그 보드에서 가장 최근에 보낸 건에 붙습니다.
+- `--text`는 500자까지, 패널에 그대로 보입니다. 비밀·경로를 넣지 마세요.
+- 성공하면 `<board>	<state>	sent <sent_at>	<text>` 한 줄을 출력하고, 보낸 적이 없거나 `sent_at`이 맞지 않으면 오류로 끝납니다.
+
+프로그램에서 HTTP로 보고하려면 `POST http://127.0.0.1:8792/b/<board>/api/agent/status`에 `{"state": "received", "text": "…", "sent_at": "…"}`와 `Authorization: Bearer <statusToken>`(`.hub-secrets.json`의 `statusToken`, 허브가 처음 뜰 때 만듭니다)을 보냅니다. 토큰이 없거나, Host가 `127.0.0.1`/`localhost`가 아니거나, `Cf-Connecting-Ip`·`X-Forwarded-For` 같은 프록시 헤더가 있으면 거절하므로 Cloudflare 터널로는 닿지 않습니다.
 
 아이템 번호 바꾸기와 확인:
 
@@ -72,7 +103,8 @@ node ~/canvas/app/bin/html-canvas.mjs hub list   # 이름, 주소, 폴더, item 
 | `GET /api/boards` + `If-None-Match: <ETag>` 또는 `?since=<X-Boards-Changed 값>` | 목록이 그대로면 본문 없이 `304`. 1~5분 간격으로 물어봐도 부담이 없습니다. |
 | `POST /b/<이름>/api/seen` (`{}`) | 지금 읽음으로 기록. `{name, seenAt, updated, unread: false}` |
 | `POST /api/seen` (`{"boards": {"<이름>": ISO}}`) | 한 번만 쓰는 옮겨 담기. 허브에 기록이 없는 등록된 보드만 채웁니다. `{seen}` |
-| `GET`·`POST /b/<이름>/api/agent` | 에이전트에게 보내기 상태와 보내기 |
+| `GET`·`POST /b/<이름>/api/agent` | 에이전트에게 보내기 상태(`trail`: 최근 보낸 건, 최신 순 `{at, steps: [{state, at, text?, frames?}]}`)와 보내기 |
+| `POST /b/<이름>/api/agent/status` | 에이전트의 진행 보고. 이 컴퓨터에서 토큰과 함께만. [보낸 뒤 진행 표시](#보낸-뒤-진행-표시) 참고 |
 | `GET`·`POST /api/settings` | 웹훅 설정 여부, 저장·지우기 |
 
 예: `curl -s -H 'If-None-Match: "<ETag>"' -o /dev/null -w '%{http_code}' http://127.0.0.1:8792/api/boards` → 바뀐 게 없으면 `304`.

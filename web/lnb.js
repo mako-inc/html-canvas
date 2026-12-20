@@ -263,6 +263,9 @@
       setCollapsed(!collapsed, true);
     });
     d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
+    // The viewer found new prototypes on this board: read the list now, so
+    // its time and the other boards' dots match what is on screen.
+    global.addEventListener('html-canvas:changed', function () { if (!d.hidden) update(); });
     global.addEventListener('storage', function (event) {
       if (event.key === COLLAPSED_KEY && (event.newValue === '1') !== collapsed) setCollapsed(event.newValue === '1', false);
     });
