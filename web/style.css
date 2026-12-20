@@ -52,7 +52,9 @@ button { font-family: inherit; }
   background-size: var(--dot-gap, 26px) var(--dot-gap, 26px);
   background-position: var(--dot-x, 0) var(--dot-y, 0);
 }
-.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+.world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+/* Promoted only mid-gesture (see markMoving in app.js); a permanent layer blurs zoomed frames. */
+.world.is-moving { will-change: transform; }
 .wires { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
 .wires path { fill: none; stroke: var(--violet); stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .wires path.arrow { fill: var(--violet); stroke: none; }
