@@ -45,6 +45,19 @@
   </button>
   <button type="button" id="review-start" data-i18n="review.start">逐张看 →</button>
 </nav>
+<aside class="agent-panel" id="agent-panel" aria-labelledby="agent-panel-title" hidden>
+  <header class="agent-panel-head">
+    <span class="agent-panel-title" id="agent-panel-title"><span class="agent-live" aria-hidden="true"></span><span data-i18n="agent.progress">智能体进度</span></span>
+    <span class="agent-panel-state" id="agent-panel-state"></span>
+    <button type="button" id="agent-panel-toggle" aria-expanded="true" aria-controls="agent-panel-body"></button>
+  </header>
+  <div class="agent-panel-body" id="agent-panel-body" role="log" aria-live="polite"></div>
+</aside>
+<div class="fresh-flag" id="fresh-flag" role="status" hidden>
+  <span id="fresh-flag-text"></span>
+  <button type="button" id="fresh-flag-go" data-i18n="agent.freshGo">查看</button>
+  <button type="button" id="fresh-flag-close" aria-label="关闭" data-i18n-attr="aria-label:agent.freshClose">✕</button>
+</div>
 <div id="viewer" hidden>
   <button id="viewer-back" type="button" data-i18n="viewer.back">← 返回画布</button>
   <span id="viewer-title"></span><span id="viewer-size"></span>

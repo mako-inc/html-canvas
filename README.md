@@ -125,6 +125,7 @@ html-canvas hub add search ~/work/app/prototypes/search --item 12   # with its O
 html-canvas hub set search --no-item                       # or --item N
 html-canvas hub list                                       # name, URL, linked folder, item
 html-canvas hub rm search                                  # remove the link only
+html-canvas hub status search --state received             # an agent reports on the last send
 html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 ```
 
@@ -134,6 +135,14 @@ html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 - Inside a board, a list of every board sits on the left, most recently changed first. A blue dot marks a board whose prototype files were added or changed since you last opened it; decisions and comments do not count. The hub keeps when each board was last opened in `<root>/.hub-seen.json` (mode 0600), so every browser and any other client of `/api/boards` agree. The first browser to reach a hub with no such record hands its old per-browser list over once. The hub's list page shows the same dot. `[` or Cmd/Ctrl+\\ collapses the list to a narrow strip, and the browser remembers it. A standalone board and an exported review have no list.
 - The list page and the viewers follow each browser's language, like a single board. `html-canvas hub --lang ko` sets the default for both and the language of every `feedback.md`. `?lang=` on the list page overrides it for one visit.
 - **Send to agent.** On the hub, the viewer shows a "Send to agent" button in both the board view and the one-by-one bar. It is enabled once there are decisions or comments that were not sent yet, and shows how many. A press makes the hub `POST` JSON to an agent webhook (for example an Orca automation): `{board, url, item, new_feedback, feedback, sent_at}`, where `new_feedback` lists what changed since the last send and `feedback` is the full `feedback.md`. The webhook URL is a secret: paste it under ⚙ Settings on the hub's first page. It is stored in `<root>/.hub-secrets.json` (mode 0600) and the page only shows that it is set and its last four characters. Requests time out after 10 seconds, a board can send once every 10 seconds, and the button shows "Sent" or the error with a retry. `--item N` is kept in `<root>/.hub.json`; what was last sent is in `<root>/.hub-sent.json`.
+- **Agent progress.** After a send, a panel under the button follows it: Sent (the webhook accepted it) → The agent got it → Passed to a worker, or Nothing to pass on with the agent's reason → New prototypes are up, with links to the changed cards. Earlier sends stay below, so the trail survives a reload; it is kept in `<root>/.hub-trail.json` (mode 0600, the latest 10 sends per board). The hub writes "Sent" and "New prototypes" itself (any prototype file added or changed after the send). The agent writes the middle steps from the same computer:
+
+  ```sh
+  html-canvas hub status <board> --state received|routed|skipped [--text "…"] [--sent-at <sent_at>]
+  ```
+
+  `--sent-at` takes `sent_at` from the webhook payload and defaults to the board's latest send; `--text` is shown under the step (for example who it went to, or why nothing was passed on). Programs can `POST /b/<board>/api/agent/status` with `{"state", "text", "sent_at"}` and `Authorization: Bearer <statusToken>` from `<root>/.hub-secrets.json`; the hub refuses it without the token, from a host other than `127.0.0.1`/`localhost`, or when it carries proxy headers such as `Cf-Connecting-Ip` or `X-Forwarded-For`, so it is not reachable through a tunnel.
+- **New prototypes while a board is open.** When prototype files are added or changed, a "New prototypes are up · N" flag appears at the top and each changed card gets a "New" ribbon. The flag's button brings those cards into view; pressing a card clears its ribbon. The board list refreshes at the same time.
 - `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
 
 The hub's JSON API (same `Host`/`Origin` checks as the viewer; requests with a body need `Content-Type: application/json`):
@@ -144,7 +153,8 @@ The hub's JSON API (same `Host`/`Origin` checks as the viewer; requests with a b
 | `GET /api/boards` + `If-None-Match: <ETag>` or `?since=<X-Boards-Changed>` | `304` with no body when nothing in the list changed, so polling every minute is cheap. |
 | `POST /b/<name>/api/seen` `{}` | Marks the board read now (the viewer calls it on open). Returns `{name, seenAt, updated, unread: false}`. |
 | `POST /api/seen` `{"boards": {"<name>": ISO}}` | One-time import: sets `seenAt` only for registered boards the hub has none for. Returns `{seen}`. |
-| `GET /b/<name>/api/agent`, `POST /b/<name>/api/agent` | Send to agent status and send, see above. |
+| `GET /b/<name>/api/agent`, `POST /b/<name>/api/agent` | Send to agent status (with `trail`, the latest sends newest first, each `{at, steps: [{state, at, text?, frames?}]}`) and send, see above. |
+| `POST /b/<name>/api/agent/status` | An agent's report on a send, from this computer with the status token. See Agent progress. |
 | `GET`, `POST /api/settings` | Whether the webhook is set; save or clear it. |
 
 To keep the hub running on macOS, check out a fixed commit somewhere other than your working copy and install a LaunchAgent from it. See [docs/hub.md](docs/hub.md) for updating it.

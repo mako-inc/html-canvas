@@ -1019,8 +1019,11 @@ test('send to agent: set the webhook on the hub page, send from either view, and
   await list.close();
 
   await button.click();
-  await tools.locator('.agent-result.is-ok').waitFor();
+  // In the board view the progress panel shows the result instead of a note under the button.
+  await page.locator('#agent-panel .agent-step.is-done').waitFor();
+  assert.equal(await page.locator('#agent-panel-state').textContent(), '보냈어요');
   assert.equal(await tools.locator('.agent-result').textContent(), '보냈어요');
+  assert.equal(await tools.locator('.agent-result').isHidden(), true);
   assert.equal(await button.isDisabled(), true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].board, 'search');
@@ -1054,4 +1057,89 @@ test('the send button stays hidden outside the hub', async t => {
   await page.waitForTimeout(600);
   assert.equal(await page.locator('[data-agent]').first().isHidden(), true);
   assert.equal(await page.locator('#viewer [data-agent]').isHidden(), true);
+});
+
+test('agent progress: the panel follows each send, and new prototypes raise a flag and ribbons', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { reportStatus } = await import('../lib/notify.mjs');
+  const { createServer } = await import('node:http');
+  const fs = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-trail-e2e-'));
+  const root = join(dir, 'boards');
+  const folder = join(dir, 'worker', 'prototypes', 'search');
+  const hook = createServer((req, res) => { req.resume(); req.on('end', () => res.writeHead(200).end()); }).listen(0, '127.0.0.1');
+  await new Promise(r => hook.once('listening', r));
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    hook.closeAllConnections();
+    await new Promise(r => hook.close(r));
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  await fs.mkdir(folder, { recursive: true });
+  const old = new Date(Date.now() - 3600 * 1000);
+  for (const name of ['A', 'B']) {
+    await writeFile(join(folder, name + '.html'), `<title>${name}</title><p>${name}</p>`);
+    await fs.utimes(join(folder, name + '.html'), old, old);
+  }
+  await addBoard(root, 'search', folder, { item: 5 });
+  await writeFile(join(root, '.hub-secrets.json'), JSON.stringify({ webhook: `http://127.0.0.1:${hook.address().port}/hook` }));
+  hub = await startHub({ root, port: 0, lang: 'ko', cooldown: 0 });
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })).newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(hub.url + '/b/search/');
+  await visibleFrames(page, 2);
+  assert.equal(await page.locator('#agent-panel').isHidden(), true, 'nothing sent yet');
+
+  const saved = apiSave(page);
+  await page.locator('.frame').first().locator('.chip-adopt').click();
+  await saved;
+  await page.waitForFunction(() => !document.querySelector('#review-tools .agent-send').disabled);
+  await page.click('#review-tools .agent-send');
+  const panel = page.locator('#agent-panel');
+  await panel.locator('.agent-step.is-done').waitFor();
+  const steps = () => panel.locator('.agent-steps').first().locator('.agent-step').evaluateAll(items =>
+    items.map(li => li.className.replace('agent-step ', '') + ':' + li.firstChild.textContent));
+  assert.deepEqual(await steps(), ['is-done:보냈어요', 'is-todo is-now:에이전트가 받았어요', 'is-todo:워커에게 넘겼어요', 'is-todo:새 시안이 올라왔어요']);
+  assert.equal(await panel.evaluate(p => p.classList.contains('is-live')), true);
+
+  // The agent reports; the panel picks it up on reload (and by polling while open).
+  await reportStatus(root, 'search', { state: 'received' });
+  await reportStatus(root, 'search', { state: 'routed', text: 'hello 워커' });
+  await page.reload();
+  await visibleFrames(page, 2);
+  await panel.locator('.agent-said').waitFor();
+  assert.equal(await panel.locator('.agent-said').textContent(), 'hello 워커');
+  assert.deepEqual((await steps()).slice(0, 3), ['is-done:보냈어요', 'is-done:에이전트가 받았어요', 'is-done:워커에게 넘겼어요']);
+
+  // A worker uploads a new prototype while the board is open.
+  await writeFile(join(folder, 'C.html'), '<title>C</title><p>new</p>');
+  await page.locator('#fresh-flag').waitFor();
+  assert.equal(await page.locator('#fresh-flag-text').textContent(), '새 시안이 올라왔어요 · 1개');
+  const fresh = page.locator('.frame.is-fresh');
+  assert.equal(await fresh.count(), 1);
+  assert.equal(await fresh.getAttribute('data-id'), 'C.html');
+  await panel.locator('.agent-step.is-updated').waitFor();
+  assert.match(await panel.locator('.agent-step.is-updated').textContent(), /^새 시안이 올라왔어요 · 1개C/);
+  assert.equal(await panel.evaluate(p => p.classList.contains('is-live')), false);
+
+  await page.click('#fresh-flag-go');
+  assert.equal(await page.locator('#fresh-flag').isHidden(), true);
+  await fresh.locator('.frame-bar').click();
+  assert.equal(await page.locator('.frame.is-fresh').count(), 0);
+
+  // The panel folds and stays folded.
+  await page.click('#agent-panel-toggle');
+  assert.equal(await page.locator('#agent-panel-body').isHidden(), true);
+  await page.reload();
+  await visibleFrames(page, 3);
+  await panel.waitFor();
+  assert.equal(await page.locator('#agent-panel-body').isHidden(), true);
+  assert.equal(await page.locator('#agent-panel-state').textContent(), '새 시안이 올라왔어요 · 1개');
+  assert.equal(await page.locator('#fresh-flag').isHidden(), true, 'an update is announced once per browser');
 });

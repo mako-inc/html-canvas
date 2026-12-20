@@ -899,6 +899,7 @@
     });
     renderLangMenu();
     renderAgent();
+    if (fresh) renderFresh(false);
   }
 
   function renderLangMenu() {
@@ -1115,8 +1116,19 @@
 
   /* ------------------------------ send to agent ----------------------------- */
 
-  // Only the hub answers api/agent; elsewhere the button stays hidden.
-  var agent = { on: false, pending: 0, busy: false, result: '', tone: '', timer: null, loading: null };
+  // Only the hub answers api/agent; elsewhere the button and panel stay hidden.
+  // trail is the hub's record of the latest sends (newest first), each
+  // { at, steps: [{ state, at, text?, frames? }] }; see lib/notify.mjs.
+  var agent = { on: false, pending: 0, busy: false, result: '', tone: '', timer: null, loading: null,
+    trail: [], poll: null };
+  var PANEL_KEY = 'html-canvas.agent.panel';
+  var FRESH_KEY = 'html-canvas.fresh';
+  var LIVE_MS = 6 * 3600 * 1000;   // a send nobody finished stops polling after this
+  var POLL_AGENT_MS = 10000;
+
+  function storeGet(key) { try { return global.localStorage.getItem(key); } catch (e) { return null; } }
+  function storeSet(key, value) { try { global.localStorage.setItem(key, value); } catch (e) { /* storage blocked */ } }
+  function boardKey() { return global.location.pathname; }
 
   function renderAgent() {
     d.querySelectorAll('[data-agent]').forEach(function (box) {
@@ -1133,6 +1145,148 @@
       result.title = agent.result;
       result.className = 'agent-result' + (agent.tone ? ' is-' + agent.tone : '');
     });
+    renderPanel();
+  }
+
+  function finished(send) {
+    return send.steps.some(function (s) { return s.state === 'updated' || s.state === 'skipped'; });
+  }
+  function isLive() {
+    var latest = agent.trail[0];
+    return agent.busy || (!!latest && !finished(latest) && Date.now() - Date.parse(latest.at) < LIVE_MS);
+  }
+
+  function clock(iso) {
+    var date = new Date(iso);
+    if (!isFinite(date)) return '';
+    var today = new Date().toDateString() === date.toDateString();
+    var opts = today ? { hour: '2-digit', minute: '2-digit' } : { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' };
+    try { return new Intl.DateTimeFormat(lang, opts).format(date); } catch (e) { return date.toLocaleString(); }
+  }
+
+  function stepLabel(step) {
+    if (step.state === 'sent') return t('agent.sent');
+    if (step.state === 'updated') {
+      var count = (step.frames || []).length;
+      return count ? t('agent.step.updatedCount', { count: count }) : t('agent.step.updated');
+    }
+    return t('agent.step.' + step.state);
+  }
+
+  // The steps of one send in order. A step that never came but a later one
+  // did is left out; while the send is live the next one shows as pending.
+  function stepList(send, full) {
+    var by = {};
+    send.steps.forEach(function (s) { by[s.state] = s; });
+    var keys = by.skipped ? ['sent', 'received', 'skipped'] : ['sent', 'received', 'routed', 'updated'];
+    if (by.skipped && by.updated) keys.push('updated');
+    var last = -1;
+    keys.forEach(function (k, i) { if (by[k]) last = i; });
+    var live = full && send === agent.trail[0] && isLive();
+    var list = el('ol', 'agent-steps');
+    var waiting = live;
+    keys.forEach(function (k, i) {
+      var step = by[k];
+      if (!step && (i < last || !full)) return;
+      var item = el('li', 'agent-step');
+      if (step) {
+        item.classList.add(k === 'skipped' ? 'is-skipped' : k === 'updated' ? 'is-updated' : 'is-done');
+        item.appendChild(d.createTextNode(stepLabel(step)));
+        if (step.text) item.appendChild(el('span', 'agent-said', step.text));
+        if (k === 'updated' && step.frames && step.frames.length && full) item.appendChild(frameLinks(step.frames));
+        item.appendChild(el('small', null, clock(step.at)));
+      } else {
+        item.classList.add('is-todo');
+        if (waiting) { item.classList.add('is-now'); waiting = false; }
+        item.appendChild(d.createTextNode(stepLabel({ state: k })));
+      }
+      list.appendChild(item);
+    });
+    return list;
+  }
+
+  function frameLinks(ids) {
+    var box = el('span', 'agent-frames');
+    var known = ids.filter(function (id) { return find(id); });
+    known.slice(0, 5).forEach(function (id) {
+      var button = el('button', null, find(id).title);
+      button.type = 'button';
+      button.title = id;
+      button.addEventListener('click', function () { showFrames([id]); });
+      box.appendChild(button);
+    });
+    if (known.length > 5) box.appendChild(el('span', null, t('agent.more', { count: known.length - 5 })));
+    return box;
+  }
+
+  function panelCollapsed() { return storeGet(PANEL_KEY) === '0'; }
+
+  function renderPanel() {
+    var panel = $('agent-panel');
+    if (!panel) return;
+    var latest = agent.trail[0];
+    panel.hidden = STANDALONE || !agent.on || (!latest && !agent.busy);
+    if (panel.hidden) return;
+    var collapsed = panelCollapsed();
+    var live = isLive();
+    panel.classList.toggle('is-collapsed', collapsed);
+    panel.classList.toggle('is-live', live);
+    var toggle = $('agent-panel-toggle');
+    setText(toggle, t(collapsed ? 'agent.expand' : 'agent.collapse'));
+    toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    var now = agent.busy ? t('agent.sending') : latest ? stepLabel(latest.steps[latest.steps.length - 1] || { state: 'sent' }) : '';
+    setText($('agent-panel-state'), now);
+    var body = $('agent-panel-body');
+    body.textContent = '';
+    if (agent.busy) {
+      var sending = el('ol', 'agent-steps');
+      sending.appendChild(el('li', 'agent-step is-todo is-now', t('agent.sending')));
+      body.appendChild(sending);
+    } else if (latest) {
+      body.appendChild(el('p', 'agent-group', t('agent.sentAt', { time: clock(latest.at) })));
+      body.appendChild(stepList(latest, true));
+    }
+    var older = agent.busy ? agent.trail : agent.trail.slice(1);
+    if (older.length) {
+      var history = el('div', 'agent-history');
+      history.appendChild(el('p', 'agent-group', t('agent.history')));
+      older.forEach(function (send) {
+        history.appendChild(el('p', 'agent-group', clock(send.at)));
+        history.appendChild(stepList(send, false));
+      });
+      body.appendChild(history);
+    }
+  }
+
+  function setTrail(trail) {
+    if (!Array.isArray(trail)) return;
+    agent.trail = trail.filter(function (s) { return s && s.at && Array.isArray(s.steps); });
+    announceUpdate();
+  }
+
+  // An "updated" step this browser has not shown yet flags its frames.
+  function announceUpdate() {
+    var latest = agent.trail[0];
+    var step = latest && latest.steps.filter(function (s) { return s.state === 'updated'; })[0];
+    if (!step) return;
+    var acks = {};
+    try { acks = JSON.parse(storeGet(FRESH_KEY)) || {}; } catch (e) { acks = {}; }
+    var key = boardKey();
+    var ack = acks[key];
+    if (ack && ack >= step.at) return;
+    acks[key] = step.at;
+    storeSet(FRESH_KEY, JSON.stringify(acks));
+    // A first visit long after the update has nothing new to point at.
+    if (!ack && Date.now() - Date.parse(step.at) > 24 * 3600 * 1000) return;
+    markFresh(step.frames || []);
+  }
+
+  function schedulePoll() {
+    clearTimeout(agent.poll);
+    agent.poll = null;
+    if (!STANDALONE && agent.on && isLive() && !agent.busy) {
+      agent.poll = setTimeout(function () { if (!d.hidden) loadAgent(); }, POLL_AGENT_MS);
+    }
   }
 
   function loadAgent() {
@@ -1147,8 +1301,12 @@
           if (pending > agent.pending && agent.tone === 'ok') { agent.result = ''; agent.tone = ''; }
           agent.on = true;
           agent.pending = pending;
+          setTrail(status.trail);
         });
-      }).catch(function () { /* the button keeps its last state */ }).then(renderAgent);
+      }).catch(function () { /* the button keeps its last state */ }).then(function () {
+        renderAgent();
+        schedulePoll();
+      });
     }, 250);
   }
 
@@ -1159,10 +1317,12 @@
     agent.result = '';
     agent.tone = '';
     clearTimeout(agent.timer);
+    if (panelCollapsed()) storeSet(PANEL_KEY, '1');
     renderAgent();
     try {
       var status = await apiPost('api/agent', {});
       agent.pending = Math.max(0, Number(status.pending) || 0);
+      setTrail(status.trail);
       agent.result = t('agent.sent');
       agent.tone = 'ok';
       agent.timer = setTimeout(function () {
@@ -1174,8 +1334,58 @@
     } finally {
       agent.busy = false;
       renderAgent();
+      schedulePoll();
       if (agent.tone === 'error') loadAgent();
     }
+  }
+
+  /* ------------------------------ new prototypes ----------------------------- */
+
+  // Frames added or changed while the board is open, or since the latest
+  // send's "updated" step this browser had not shown. Pressing a card clears it.
+  var fresh = new Set();
+
+  function markFresh(ids) {
+    var added = 0;
+    ids.forEach(function (id) { if (find(id) && !fresh.has(id)) { fresh.add(id); added++; } });
+    if (!added) return;
+    renderFresh(true);
+    scheduleRender();
+    try { global.dispatchEvent(new CustomEvent('html-canvas:changed')); } catch (e) { /* old browser */ }
+  }
+
+  function clearFresh(id) {
+    if (!fresh.delete(id)) return;
+    if (!fresh.size) $('fresh-flag').hidden = true;
+    else renderFresh(false);
+    scheduleRender();
+  }
+
+  function renderFresh(show) {
+    var flag = $('fresh-flag');
+    if (!flag) return;
+    if (show) flag.hidden = false;
+    setText($('fresh-flag-text'), t('agent.freshFlag', { count: fresh.size }));
+  }
+
+  // Bring the given frames into view.
+  function showFrames(ids) {
+    var boxes = ids.map(boxOf).filter(Boolean);
+    if (!boxes.length) return;
+    if (state.interacting) setInteracting(null);
+    focusBand({
+      x0: Math.min.apply(null, boxes.map(function (b) { return b.x; })),
+      x1: Math.max.apply(null, boxes.map(function (b) { return b.x + b.w; })),
+      top: Math.min.apply(null, boxes.map(function (b) { return b.y; })),
+      bottom: Math.max.apply(null, boxes.map(function (b) { return b.y + b.cardH; }))
+    });
+  }
+
+  // Prototype files that differ between two versions of the board.
+  function changedFrames(before, after) {
+    if (!before.revision || !before.frames.length) return [];
+    var old = new Map(before.frames.map(function (f) { return [f.id, f.html]; }));
+    return after.filter(function (f) { return old.get(f.id) !== f.html; }).map(function (f) { return f.id; });
   }
 
   /* ------------------------------- board state ------------------------------ */
@@ -1189,6 +1399,7 @@
       seen.add(f.id);
       frames.push(f);
     });
+    var changed = changedFrames(state.board, frames);
     state.board = {
       name: board.name == null ? '' : String(board.name),
       revision: board.revision == null ? '' : String(board.revision),
@@ -1207,6 +1418,9 @@
     scheduleRender();
     if (state.interacting) frameCamera(state.interacting);
     else if (state.autoFit) fitAll();
+    fresh.forEach(function (id) { if (!find(id)) fresh.delete(id); });
+    if (changed.length) markFresh(changed);
+    else if (!fresh.size && $('fresh-flag')) $('fresh-flag').hidden = true;
     loadAgent();
   }
 
@@ -1409,6 +1623,8 @@
     rec.root.classList.toggle('is-reject', f.status === 'reject');
     rec.root.classList.toggle('is-live', state.interacting === f.id);
     rec.root.classList.toggle('is-placing', state.placing === f.id);
+    rec.root.classList.toggle('is-fresh', fresh.has(f.id));
+    if (fresh.has(f.id)) rec.root.dataset.fresh = t('agent.fresh');
     for (var key in rec.btns) {
       rec.btns[key].setAttribute('aria-pressed', f.status === key ? 'true' : 'false');
       setText(rec.btns[key], t('status.' + key));
@@ -2315,6 +2531,20 @@
     $('conflict').addEventListener('cancel', event => event.preventDefault());
     $('copy-feedback').addEventListener('click', copyFeedback);
     d.querySelectorAll('[data-agent] .agent-send').forEach(function (button) { button.addEventListener('click', sendAgent); });
+    $('agent-panel-toggle').addEventListener('click', function () {
+      storeSet(PANEL_KEY, panelCollapsed() ? '1' : '0');
+      renderPanel();
+    });
+    $('fresh-flag-go').addEventListener('click', function () {
+      showFrames(Array.from(fresh));
+      $('fresh-flag').hidden = true;
+    });
+    $('fresh-flag-close').addEventListener('click', function () { $('fresh-flag').hidden = true; });
+    $('frames').addEventListener('pointerdown', function (event) {
+      var card = event.target.closest && event.target.closest('.frame');
+      if (card && card.dataset.id) clearFresh(card.dataset.id);
+    }, true);
+    d.addEventListener('visibilitychange', function () { if (!d.hidden && agent.on && isLive()) loadAgent(); });
     $('review-start').addEventListener('click', () => stepFrame(1));
     $('viewer-prev').addEventListener('click', () => stepFrame(-1));
     $('viewer-next').addEventListener('click', () => stepFrame(1));
