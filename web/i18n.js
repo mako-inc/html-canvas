@@ -151,6 +151,13 @@
     'hub.readError': '无法读取这个目录',
     'hub.notFound': '找不到这个画布。',
     'hub.back': '画布列表',
+    'hub.unread': '有新原型',
+    'lnb.label': '画布列表',
+    'lnb.collapse': '收起列表',
+    'lnb.expand': '展开列表',
+    'lnb.now': '刚刚',
+    'lnb.frames': '{count} 个原型',
+    'lnb.adopted': '采纳 {count}',
     'error.io': '无法读写画布目录'
   };
 
@@ -293,6 +300,13 @@
     'hub.readError': 'Can’t read this folder',
     'hub.notFound': 'Board not found.',
     'hub.back': 'All boards',
+    'hub.unread': 'New prototypes',
+    'lnb.label': 'Boards',
+    'lnb.collapse': 'Collapse list',
+    'lnb.expand': 'Expand list',
+    'lnb.now': 'just now',
+    'lnb.frames': { one: '{count} prototype', other: '{count} prototypes' },
+    'lnb.adopted': '{count} adopted',
     'error.io': 'Can’t read or write the canvas folder'
   };
 
@@ -435,6 +449,13 @@
     'hub.readError': '이 폴더를 읽을 수 없습니다',
     'hub.notFound': '보드를 찾을 수 없습니다.',
     'hub.back': '보드 목록',
+    'hub.unread': '새 시안이 있습니다',
+    'lnb.label': '보드 목록',
+    'lnb.collapse': '목록 접기',
+    'lnb.expand': '목록 펼치기',
+    'lnb.now': '방금',
+    'lnb.frames': '시안 {count}',
+    'lnb.adopted': '채택 {count}',
     'error.io': '캔버스 폴더를 읽거나 쓸 수 없습니다'
   };
 

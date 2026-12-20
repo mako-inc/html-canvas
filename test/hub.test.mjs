@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { addBoard, listBoards, removeBoard, startHub } from '../lib/hub.mjs';
+import { startServer } from '../lib/server.mjs';
+import { utimes } from 'node:fs/promises';
 
 const bin = fileURLToPath(new URL('../bin/html-canvas.mjs', import.meta.url));
 const run = (args, env = {}) => promisify(execFile)(process.execPath, [bin, ...args], { env: { ...process.env, ...env } });
@@ -78,6 +80,54 @@ test('decisions and notes saved through the hub land in the linked folder', asyn
   assert.deepEqual([search.decisions, search.notes], [1, 1]);
   const { stdout } = await run(['feedback', alpha]);
   assert.match(stdout, /이 버튼 유지/);
+});
+
+test('changed follows prototype files only, while decisions still move updated', async t => {
+  const { url, alpha } = await setup(t);
+  const old = new Date('2026-01-02T03:04:05Z');
+  for (const file of ['A.html', 'B.html']) await utimes(join(alpha, file), old, old);
+  const find = async () => (await (await fetch(url + '/api/boards')).json()).find(b => b.name === 'search');
+  const before = await find();
+  assert.equal(typeof before.changed, 'string');
+  assert.equal(before.adopted, 0);
+  const board = await (await fetch(url + '/b/search/api/board')).json();
+  await fetch(url + '/b/search/api/update', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', origin: url },
+    body: JSON.stringify({ revision: board.revision, changes: [{ id: 'A.html', status: 'adopt', notes: [{ id: 'n1', x: 0.5, y: 0.5, text: 'keep' }] }] }),
+  });
+  const decided = await find();
+  assert.equal(decided.changed, before.changed, 'a decision or a note is not a new prototype');
+  assert.ok(decided.updated > decided.changed);
+  assert.deepEqual([decided.adopted, decided.decisions], [1, 1]);
+  await writeFile(join(alpha, 'C.html'), '<title>C</title>');
+  await utimes(join(alpha, 'C.html'), old, old);
+  const added = await find();
+  assert.ok(added.changed > before.changed, 'a new file counts even with an old modification time');
+  const later = new Date(Date.parse(added.changed) + 60000);
+  await utimes(join(alpha, 'B.html'), later, later);
+  assert.ok((await find()).changed > added.changed, 'an edited file counts');
+});
+
+test('only the hub adds the board list; a standalone viewer and an export do not', async t => {
+  const { url, dir, alpha } = await setup(t);
+  const viewer = await (await fetch(url + '/b/search/')).text();
+  assert.match(viewer, /<link rel="stylesheet" href="\/hub\/lnb.css">/);
+  assert.match(viewer, /<script src="\/hub\/lnb.js" defer><\/script>/);
+  for (const [path, type] of [['/hub/lnb.js', 'text/javascript'], ['/hub/lnb.css', 'text/css']]) {
+    const res = await fetch(url + path);
+    assert.equal(res.status, 200, path);
+    assert.match(res.headers.get('content-type'), new RegExp(type));
+  }
+  const page = await (await fetch(url + '/')).text();
+  assert.match(page, /<script src="\/hub\/lnb.js" defer>/);
+  assert.match(page, /<tr data-board="search" data-changed="[^"]+"><td><span class="unread" title="New prototypes" hidden>/);
+  const exported = await (await fetch(url + '/b/search/api/export')).text();
+  assert.doesNotMatch(exported, /hub\/lnb\./);
+  const alone = await startServer({ root: alpha, port: 0 });
+  t.after(() => alone.close());
+  assert.doesNotMatch(await (await fetch(alone.url + '/')).text(), /hub\/lnb\./);
+  assert.equal((await fetch(alone.url + '/hub/lnb.js')).status, 404);
 });
 
 test('a board whose folder disappeared is listed as missing and the hub keeps serving', async t => {

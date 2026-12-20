@@ -857,6 +857,13 @@
     return node;
   }
 
+  // Width the hub's board list covers on the left (set in web/lnb.css), 0 elsewhere.
+  function insetLeft() {
+    var v = parseFloat(getComputedStyle(d.documentElement).getPropertyValue('--canvas-inset-left'));
+    return v > 0 ? v : 0;
+  }
+  function centerX() { var l = insetLeft(); return l + (window.innerWidth - l) / 2; }
+
   function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 
   /* -------------------------------- language -------------------------------- */
@@ -1685,11 +1692,11 @@
     var margin = window.innerWidth < 580 ? 10 : 26;
     const top = $('viewer').getBoundingClientRect().bottom + 14;
     var bottom = window.innerHeight - margin - viewerDescSpace();
-    var scale = Math.min((window.innerWidth - 2 * margin) / width,
+    var scale = Math.min((window.innerWidth - insetLeft() - 2 * margin) / width,
       Math.max(40, bottom - top) / height, Math.max(1.45, 1 / box.scale));
     setCamera({
       scale: scale,
-      x: Math.round(window.innerWidth / 2 - (box.x + box.w / 2) * scale),
+      x: Math.round(centerX() - (box.x + box.w / 2) * scale),
       y: Math.round((bottom + top) / 2 - (box.y + box.barH + height / 2) * scale)
     });
   }
@@ -1756,8 +1763,10 @@
     if (!state.layout) return;
     const L = state.layout;
     const rects = L.items.map(it => ({ ...it, x: it.x - L.minX, y: it.y - L.minY }));
-    state.camera = bestFit(L.width, L.height, window.innerWidth, window.innerHeight, rects, chromeRects());
-    state.camera.x -= L.minX * state.camera.scale;
+    var left = insetLeft();
+    var chrome = chromeRects().map(c => ({ ...c, x: c.x - left }));
+    state.camera = bestFit(L.width, L.height, window.innerWidth - left, window.innerHeight, rects, chrome);
+    state.camera.x += left - L.minX * state.camera.scale;
     state.camera.y -= L.minY * state.camera.scale;
     state.autoFit = true;
     applyCamera();
@@ -1767,10 +1776,10 @@
 
   function focusBand(band) {
     var w = band.x1 - band.x0, h = band.bottom - band.top;
-    var cam = fitCamera(w, h, window.innerWidth, window.innerHeight, { top: 62, right: 24, bottom: 56, left: 24 });
+    var cam = fitCamera(w, h, window.innerWidth - insetLeft(), window.innerHeight, { top: 62, right: 24, bottom: 56, left: 24 });
     state.camera = {
       scale: clamp(cam.scale, ZOOM_MIN, 1),
-      x: Math.round(window.innerWidth / 2 - (band.x0 + w / 2) * cam.scale),
+      x: Math.round(centerX() - (band.x0 + w / 2) * cam.scale),
       y: Math.round(window.innerHeight / 2 - (band.top + h / 2) * cam.scale)
     };
     state.autoFit = false;
@@ -1780,7 +1789,7 @@
   function zoomBy(factor) {
     var cam = state.camera;
     state.autoFit = false;
-    setCamera(zoomAt(cam, window.innerWidth / 2, window.innerHeight / 2, cam.scale * factor));
+    setCamera(zoomAt(cam, centerX(), window.innerHeight / 2, cam.scale * factor));
   }
 
   function resetLayout() {
@@ -1835,7 +1844,7 @@
     var wy = (event.clientY - rect.top) / mini.s + state.layout.minY;
     state.camera = {
       scale: state.camera.scale,
-      x: window.innerWidth / 2 - wx * state.camera.scale,
+      x: centerX() - wx * state.camera.scale,
       y: window.innerHeight / 2 - wy * state.camera.scale
     };
     state.autoFit = false;
@@ -2212,7 +2221,7 @@
       toast(state.notesHidden ? t('notes.hidden') : t('notes.shown'));
     } else if (event.key === '1') {
       state.autoFit = false;
-      setCamera(zoomAt(state.camera, window.innerWidth / 2, window.innerHeight / 2, 1));
+      setCamera(zoomAt(state.camera, centerX(), window.innerHeight / 2, 1));
     } else if (event.key === '=' || event.key === '+') zoomBy(1.2);
     else if (event.key === '-' || event.key === '_') zoomBy(1 / 1.2);
   }
@@ -2286,7 +2295,7 @@
     $('zoom-out').addEventListener('click', function () { zoomBy(1 / 1.25); });
     $('zoom-label').addEventListener('click', function () {
       state.autoFit = false;
-      setCamera(zoomAt(state.camera, window.innerWidth / 2, window.innerHeight / 2, 1));
+      setCamera(zoomAt(state.camera, centerX(), window.innerHeight / 2, 1));
     });
     $('tool-fit').addEventListener('click', fitAll);
     $('tool-reset').addEventListener('click', resetLayout);

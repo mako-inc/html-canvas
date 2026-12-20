@@ -545,6 +545,96 @@ test('a board opened through the hub saves decisions and notes into its linked f
   await visibleFrames(page, 2);
 });
 
+test('in the hub a board list sits on the left, marks boards with new prototypes and keeps its state across boards', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { mkdir, utimes } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-lnb-e2e-'));
+  const root = join(dir, 'boards');
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  const folders = {};
+  const old = new Date(Date.now() - 3 * 3600e3);
+  for (const name of ['search', 'nav']) {
+    folders[name] = join(dir, name);
+    await mkdir(folders[name], { recursive: true });
+    await writeFile(join(folders[name], 'A.html'), '<title>A</title><p>' + name + '</p>');
+    await addBoard(root, name, folders[name]);
+  }
+  await utimes(join(folders.nav, 'A.html'), old, old);
+  hub = await startHub({ root, port: 0, lang: 'ko' });
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })).newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', e => errors.push(e.message));
+  const items = () => page.locator('.lnb-item').evaluateAll(nodes => nodes.map(n => ({
+    name: n.dataset.board, current: n.getAttribute('aria-current') === 'page', unread: !!n.querySelector('.lnb-dot'),
+    meta: n.querySelector('.lnb-meta').textContent,
+  })));
+
+  await page.goto(hub.url + '/b/search/');
+  await visibleFrames(page, 1);
+  await page.locator('#lnb').getByRole('link', { name: /nav/ }).waitFor();
+  assert.equal(await page.locator('#lnb').getAttribute('aria-label'), '보드 목록');
+  // Most recently changed first; the first visit takes everything as read.
+  assert.deepEqual(await items(), [
+    { name: 'search', current: true, unread: false, meta: '방금 · 시안 1' },
+    { name: 'nav', current: false, unread: false, meta: '3시간 전 · 시안 1' },
+  ]);
+  // The fitted canvas starts right of the list, and the strip moves beside it.
+  const list = await page.locator('#lnb').boundingBox();
+  assert.deepEqual([list.x, list.width], [14, 240]);
+  assert.ok((await page.locator('.frame').first().boundingBox()).x >= 254);
+  assert.ok((await page.locator('#strip').boundingBox()).x >= 254);
+
+  // A prototype added to another board shows a blue dot there, also on the hub page.
+  await writeFile(join(folders.nav, 'B.html'), '<title>B</title>');
+  await page.reload();
+  await page.locator('.lnb-item[data-board="nav"] .lnb-dot').waitFor();
+  assert.deepEqual((await items()).map(i => [i.name, i.unread]), [['nav', true], ['search', false]]);
+  await page.goto(hub.url + '/');
+  assert.equal(await page.locator('tr[data-board="nav"] .unread').isVisible(), true);
+  assert.equal(await page.locator('tr[data-board="search"] .unread').isVisible(), false);
+
+  // Collapse with the shortcut, then open the other board from the list: still collapsed, now read.
+  await page.goto(hub.url + '/b/search/');
+  await visibleFrames(page, 1);
+  await page.locator('.lnb-item[data-board="nav"] .lnb-dot').waitFor();
+  await page.keyboard.press('[');
+  await page.waitForFunction(() => document.getElementById('lnb').offsetWidth === 44);
+  assert.equal(await page.locator('.lnb-toggle').getAttribute('aria-label'), '목록 펼치기');
+  await page.locator('.lnb-item[data-board="nav"]').click();
+  await page.waitForURL(/\/b\/nav\/$/);
+  await visibleFrames(page, 2);
+  await page.locator('.lnb-item[aria-current="page"][data-board="nav"]').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('lnb-collapsed')), true);
+  assert.equal(await page.locator('.lnb-dot').count(), 0);
+  await page.keyboard.press('ControlOrMeta+Backslash');
+  await page.waitForFunction(() => document.getElementById('lnb').offsetWidth === 240);
+
+  // One by one, the prototype is centred in the space beside the list.
+  await page.getByRole('button', { name: /한 장씩/ }).click();
+  await page.locator('#viewer').waitFor({ state: 'visible' });
+  const view = await page.locator('.frame.is-live .frame-view').boundingBox();
+  assert.ok(view.x > 254);
+  assert.ok(Math.abs(view.x + view.width / 2 - (254 + (1280 - 254) / 2)) < 3);
+  const bar = await page.locator('#viewer').boundingBox();
+  assert.ok(bar.x > 254);
+  // Typing [ in a note never toggles the list.
+  await page.locator('#viewer-note').click();
+  await page.locator('.frame.is-live .frame-view').click();
+  await page.locator('#note-input').pressSequentially('a[');
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('lnb-collapsed')), false);
+  await page.keyboard.press('Escape');
+  await page.goto(hub.url + '/');
+  assert.equal(await page.locator('tr[data-board="nav"] .unread').isVisible(), false);
+});
+
 async function viewerText(page) {
   return page.evaluate(() => ({
     lang: document.documentElement.lang,
