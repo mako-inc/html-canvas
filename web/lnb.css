@@ -1,0 +1,89 @@
+/*
+ * Board list on the left of a board in the hub (web/lnb.js).
+ * The canvas still spans the window; app.js reads --canvas-inset-left so
+ * fitting, zooming and the one-by-one view use the space beside the list.
+ */
+/* --canvas-inset-left is the list width plus its 14px margin, in pixels for app.js. */
+html.has-lnb { --lnb-w: 240px; --canvas-inset-left: 254px; --blue: #2f6fec; }
+html.has-lnb.lnb-collapsed { --lnb-w: 44px; --canvas-inset-left: 58px; }
+
+.lnb {
+  position: fixed;
+  left: 14px;
+  top: 14px;
+  bottom: 14px;
+  z-index: 30;
+  width: var(--lnb-w);
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  transition: width 0.16s ease;
+  overflow: hidden;
+}
+.lnb-head { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 12px; flex: none; border-bottom: 1px solid var(--line-2); }
+.lnb-home { flex: 1; min-width: 0; color: var(--ink); font-weight: 600; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lnb-home:hover { color: var(--violet); }
+.lnb-toggle {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.lnb-toggle:hover { background: #f4f1ec; color: var(--ink); }
+.lnb-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+
+.lnb-list { flex: 1; margin: 0; padding: 6px; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+.lnb-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  color: var(--ink);
+  text-decoration: none;
+}
+a.lnb-item:hover { background: #f6f3ee; }
+a.lnb-item:active { background: #efebe4; }
+.lnb-item[aria-current="page"] { background: var(--violet-soft); }
+.lnb-item[aria-current="page"] .lnb-name { color: var(--violet); }
+.lnb-item.is-missing { opacity: 0.45; }
+.lnb-name { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lnb-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--blue); }
+.lnb-meta { grid-column: 1 / -1; margin-top: 2px; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lnb-abbr { display: none; }
+
+.lnb-collapsed .lnb-head { padding: 0; justify-content: center; }
+.lnb-collapsed .lnb-home, .lnb-collapsed .lnb-name, .lnb-collapsed .lnb-meta { display: none; }
+.lnb-collapsed .lnb-list { padding: 8px 0; display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.lnb-collapsed .lnb-item { position: relative; display: grid; grid-template-columns: 1fr; place-items: center; width: 30px; height: 30px; padding: 0; background: #f6f3ee; }
+.lnb-collapsed a.lnb-item:hover { background: #ece8e1; }
+.lnb-collapsed .lnb-item[aria-current="page"] { background: var(--violet-soft); color: var(--violet); }
+.lnb-collapsed .lnb-abbr { display: block; font-weight: 600; color: inherit; }
+.lnb-collapsed .lnb-item:not([aria-current]) .lnb-abbr { color: var(--ink-2); }
+.lnb-collapsed .lnb-dot { position: absolute; right: -2px; top: -2px; width: 11px; height: 11px; border: 2px solid #fff; }
+
+/* Floating chrome on the left moves beside the list; centred chrome centres on the canvas. */
+html.has-lnb .strip, html.has-lnb .toolbar, html.has-lnb .help { left: calc(var(--canvas-inset-left) + 14px); }
+html.has-lnb .strip { max-width: calc(100vw - var(--canvas-inset-left) - 28px); }
+html.has-lnb :is(#viewer, #viewer-desc, .banner, .toast, .empty) { left: calc(50% + var(--canvas-inset-left) / 2); }
+html.has-lnb #viewer { max-width: calc(100vw - var(--canvas-inset-left) - 16px); }
+html.has-lnb #viewer-desc { width: min(720px, calc(100vw - var(--canvas-inset-left) - 24px)); }
+html.has-lnb .drop { left: calc(var(--canvas-inset-left) + 14px); }
+
+@media (max-width: 560px) {
+  html.has-lnb .toolbar, html.has-lnb .help { left: calc(var(--canvas-inset-left) + 10px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lnb { transition: none; }
+}

@@ -1,0 +1,278 @@
+/*
+ * Hub board list. Loaded only by the hub (lib/hub.mjs): on a board page it
+ * adds a collapsible list of every board on the left; on the hub's own list
+ * page it only marks boards with new prototypes.
+ *
+ * A board is unread when its prototype files changed (the hub's "changed",
+ * which ignores decisions and notes) after this browser last had it open.
+ * Times compared are the hub's own, so the browser clock does not matter.
+ * Board names are written with textContent only.
+ */
+(function (global) {
+  'use strict';
+
+  var d = document;
+  var I18N = global.__CANVAS_I18N__ || null;
+  var SEEN_KEY = 'html-canvas.seen';
+  var COLLAPSED_KEY = 'html-canvas.lnb.collapsed';
+  var SCROLL_KEY = 'html-canvas.lnb.scroll';
+  var POLL_MS = 30000;
+  var PANEL = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"></rect><path d="M6.5 3v10"></path></svg>';
+
+  function read(store, key) {
+    try { return global[store].getItem(key); } catch (e) { return null; }
+  }
+  function write(store, key, value) {
+    try { global[store].setItem(key, value); } catch (e) { /* storage blocked */ }
+  }
+
+  function lang() { return (I18N && I18N.normalize(d.documentElement.lang)) || 'en'; }
+  function t(key, params) { return I18N ? I18N.t(lang(), key, params) : key; }
+
+  function currentName() {
+    var m = global.location.pathname.match(/^\/b\/([^/]+)\//);
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (e) { return null; }
+  }
+
+  /* ------------------------------ seen and unread ----------------------------- */
+
+  // { boards: { name: changed } }. The first visit takes every board as read.
+  function loadSeen(list) {
+    var seen = null;
+    try { seen = JSON.parse(read('localStorage', SEEN_KEY)); } catch (e) { seen = null; }
+    if (!seen || typeof seen.boards !== 'object' || !seen.boards) {
+      seen = { boards: {} };
+      (list || []).forEach(function (b) { if (b.changed) seen.boards[b.name] = b.changed; });
+      write('localStorage', SEEN_KEY, JSON.stringify(seen));
+    }
+    return seen;
+  }
+
+  function markSeen(name, changed) {
+    if (!name || !changed) return;
+    var seen = loadSeen([]);
+    if (seen.boards[name] && seen.boards[name] >= changed) return;
+    seen.boards[name] = changed;
+    write('localStorage', SEEN_KEY, JSON.stringify(seen));
+  }
+
+  function isUnread(board, seen, current) {
+    if (!board || board.missing || !board.changed || board.name === current) return false;
+    var last = seen.boards[board.name];
+    return !last || board.changed > last;
+  }
+
+  /* ---------------------------------- format --------------------------------- */
+
+  function relative(iso, now) {
+    var then = Date.parse(iso);
+    if (!isFinite(then)) return '';
+    var s = Math.max(0, (now - then) / 1000);
+    if (s < 60) return t('lnb.now');
+    var fmt = typeof Intl.RelativeTimeFormat === 'function' ? new Intl.RelativeTimeFormat(lang(), { numeric: 'auto' }) : null;
+    if (!fmt) return new Date(then).toLocaleString(lang());
+    if (s < 3600) return fmt.format(-Math.floor(s / 60), 'minute');
+    if (s < 86400) return fmt.format(-Math.floor(s / 3600), 'hour');
+    if (s < 30 * 86400) return fmt.format(-Math.floor(s / 86400), 'day');
+    return new Intl.DateTimeFormat(lang(), { dateStyle: 'medium' }).format(new Date(then));
+  }
+
+  function sortBoards(list) {
+    return list.slice().sort(function (a, b) {
+      if (!!a.missing !== !!b.missing) return a.missing ? 1 : -1;
+      var x = a.changed || a.updated || '', y = b.changed || b.updated || '';
+      if (x !== y) return x < y ? 1 : -1;
+      return String(a.name).localeCompare(String(b.name));
+    });
+  }
+
+  function fetchBoards() {
+    return fetch('/api/boards', { headers: { Accept: 'application/json' } }).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (list) { return Array.isArray(list) ? list : []; });
+  }
+
+  /* ------------------------------- board sidebar ------------------------------ */
+
+  function sidebar() {
+    var current = currentName();
+    var root = d.documentElement;
+    var boards = null;
+    var nav = d.createElement('nav');
+    nav.className = 'lnb';
+    nav.id = 'lnb';
+    var head = d.createElement('div');
+    head.className = 'lnb-head';
+    var home = d.createElement('a');
+    home.className = 'lnb-home';
+    home.href = '/';
+    var toggle = d.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'lnb-toggle';
+    toggle.innerHTML = PANEL;
+    head.appendChild(home);
+    head.appendChild(toggle);
+    var listEl = d.createElement('ul');
+    listEl.className = 'lnb-list';
+    nav.appendChild(head);
+    nav.appendChild(listEl);
+    d.body.appendChild(nav);
+
+    var stored = read('localStorage', COLLAPSED_KEY);
+    var collapsed = stored === null ? global.innerWidth < 700 : stored === '1';
+    root.classList.add('has-lnb');
+
+    function setCollapsed(next, remember) {
+      collapsed = next;
+      root.classList.toggle('lnb-collapsed', collapsed);
+      toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+      labels();
+      if (remember) write('localStorage', COLLAPSED_KEY, collapsed ? '1' : '0');
+      // The viewer refits or re-centres on resize.
+      global.dispatchEvent(new Event('resize'));
+    }
+
+    function labels() {
+      nav.setAttribute('aria-label', t('lnb.label'));
+      home.textContent = t('lnb.label');
+      home.title = t('hub.back');
+      var label = t(collapsed ? 'lnb.expand' : 'lnb.collapse');
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label + ' ([)';
+    }
+
+    function render() {
+      labels();
+      if (!boards) return;
+      var seen = loadSeen(boards);
+      var now = Date.now();
+      var scroll = listEl.scrollTop;
+      listEl.textContent = '';
+      sortBoards(boards).forEach(function (b) {
+        var li = d.createElement('li');
+        var item = d.createElement(b.missing ? 'div' : 'a');
+        item.className = 'lnb-item' + (b.missing ? ' is-missing' : '');
+        item.title = b.name;
+        if (b.missing) item.setAttribute('aria-disabled', 'true');
+        else item.href = b.path || '/b/' + encodeURIComponent(b.name) + '/';
+        if (b.name === current) item.setAttribute('aria-current', 'page');
+        item.dataset.board = b.name;
+        var name = d.createElement('span');
+        name.className = 'lnb-name';
+        name.textContent = b.name;
+        var dot = d.createElement('span');
+        if (isUnread(b, seen, current)) {
+          dot.className = 'lnb-dot';
+          dot.setAttribute('role', 'img');
+          dot.setAttribute('aria-label', t('hub.unread'));
+          dot.title = t('hub.unread');
+        }
+        var abbr = d.createElement('span');
+        abbr.className = 'lnb-abbr';
+        abbr.setAttribute('aria-hidden', 'true');
+        abbr.textContent = (Array.from(String(b.name))[0] || '').toUpperCase();
+        var meta = d.createElement('span');
+        meta.className = 'lnb-meta';
+        var stamp = b.changed || b.updated;
+        if (b.missing) meta.textContent = t('hub.missing');
+        else if (b.error) meta.textContent = t('hub.error');
+        else {
+          if (stamp) {
+            var when = d.createElement('time');
+            when.className = 'lnb-when';
+            when.dateTime = stamp;
+            when.textContent = relative(stamp, now);
+            meta.appendChild(when);
+            meta.appendChild(d.createTextNode(' · '));
+          }
+          var counts = d.createElement('span');
+          counts.className = 'lnb-counts';
+          counts.textContent = t('lnb.frames', { count: b.frames || 0 }) +
+            (b.adopted ? ' · ' + t('lnb.adopted', { count: b.adopted }) : '');
+          meta.appendChild(counts);
+        }
+        item.appendChild(name);
+        item.appendChild(dot);
+        item.appendChild(abbr);
+        item.appendChild(meta);
+        li.appendChild(item);
+        listEl.appendChild(li);
+      });
+      listEl.scrollTop = scroll;
+    }
+
+    function update() {
+      return fetchBoards().then(function (list) {
+        boards = list;
+        loadSeen(list);
+        var mine = list.filter(function (b) { return b.name === current; })[0];
+        if (mine && !d.hidden) markSeen(current, mine.changed);
+        render();
+      }).catch(function () { /* keep the last list */ });
+    }
+
+    toggle.addEventListener('click', function () { setCollapsed(!collapsed, true); });
+    listEl.addEventListener('click', function (event) {
+      if (event.target.closest && event.target.closest('a.lnb-item')) {
+        write('sessionStorage', SCROLL_KEY, String(listEl.scrollTop));
+      }
+    });
+    d.addEventListener('keydown', function (event) {
+      if (event.defaultPrevented || event.isComposing) return;
+      var target = event.target;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      var bracket = event.key === '[' && !event.metaKey && !event.ctrlKey && !event.altKey;
+      var backslash = event.key === '\\' && (event.metaKey || event.ctrlKey) && !event.altKey;
+      if (!bracket && !backslash) return;
+      if (d.body.classList.contains('is-editing')) return;
+      event.preventDefault();
+      setCollapsed(!collapsed, true);
+    });
+    d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
+    global.addEventListener('storage', function (event) {
+      if (event.key === SEEN_KEY) render();
+      if (event.key === COLLAPSED_KEY && (event.newValue === '1') !== collapsed) setCollapsed(event.newValue === '1', false);
+    });
+    new MutationObserver(render).observe(root, { attributes: true, attributeFilter: ['lang'] });
+    setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
+
+    setCollapsed(collapsed, false);
+    var saved = Number(read('sessionStorage', SCROLL_KEY));
+    update().then(function () { if (saved > 0) listEl.scrollTop = saved; });
+  }
+
+  /* ------------------------------ hub list page ------------------------------- */
+
+  function hubPage() {
+    function apply(list) {
+      var seen = loadSeen(list);
+      d.querySelectorAll('tr[data-board]').forEach(function (row) {
+        var b = { name: row.dataset.board, changed: row.dataset.changed };
+        list.forEach(function (x) { if (x.name === b.name && x.changed) { b.changed = x.changed; row.dataset.changed = x.changed; } });
+        var dot = row.querySelector('.unread');
+        if (dot) dot.hidden = !isUnread(b, seen, null);
+      });
+    }
+    function rows() {
+      return Array.prototype.map.call(d.querySelectorAll('tr[data-board]'), function (row) {
+        return { name: row.dataset.board, changed: row.dataset.changed };
+      });
+    }
+    function update() { fetchBoards().then(apply).catch(function () {}); }
+    apply(rows());
+    // Coming back with the Back button shows a cached page; read again.
+    global.addEventListener('pageshow', function (event) { if (event.persisted) apply(rows()); });
+    d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
+    global.addEventListener('storage', function (event) { if (event.key === SEEN_KEY) apply(rows()); });
+    setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
+  }
+
+  function start() {
+    if (d.getElementById('stage') && currentName()) sidebar();
+    else if (d.querySelector('tr[data-board]') || d.querySelector('main')) hubPage();
+  }
+  if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', start);
+  else start();
+})(typeof globalThis !== 'undefined' ? globalThis : this);

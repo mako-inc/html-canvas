@@ -129,6 +129,7 @@ html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 - The boards root defaults to `~/canvas/boards` (or `--root`, `$HTML_CANVAS_HUB_ROOT`). Each entry is a symbolic link to a real board folder. A link whose folder is gone shows as missing; the hub keeps running.
 - The first page lists every board with its last change and its prototype, decision and comment counts.
 - The hub binds to `127.0.0.1` only. Put a tunnel with access control (for example Cloudflare Tunnel with Access) in front of it and pass its host name with `--allow-host` so requests carrying that `Host` and `Origin` are accepted. Previews stay in the same sandbox as the local viewer.
+- Inside a board, a list of every board sits on the left, most recently changed first. A blue dot marks a board whose prototype files were added or changed since this browser last opened it; decisions and comments do not count. The hub's list page shows the same dot. `[` or Cmd/Ctrl+\\ collapses the list to a narrow strip, and the browser remembers it. A standalone board and an exported review have no list.
 - The list page and the viewers follow each browser's language, like a single board. `html-canvas hub --lang ko` sets the default for both and the language of every `feedback.md`. `?lang=` on the list page overrides it for one visit.
 - `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
 
