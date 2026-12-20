@@ -895,3 +895,105 @@ test('one by one, pins stay where they were left, open their comment, and new on
   const notes = (await fetchBoard()).frames[0].notes.map(n => n.text).sort();
   assert.deepEqual(notes, ['고친 메모', '초기화 표시를 스위치로']);
 });
+
+test('send to agent: set the webhook on the hub page, send from either view, and retry after a failure', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { createServer } = await import('node:http');
+  const fs = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-agent-e2e-'));
+  const folder = join(dir, 'worker', 'prototypes', 'search');
+  const calls = [];
+  let reply = 200;
+  const hook = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    calls.push(JSON.parse(body));
+    res.writeHead(reply).end();
+  }).listen(0, '127.0.0.1');
+  await new Promise(r => hook.once('listening', r));
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    hook.closeAllConnections();
+    await new Promise(r => hook.close(r));
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  await fs.mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'A.html'), '<title>A</title><p>a</p>');
+  await writeFile(join(folder, 'B.html'), '<title>B</title><p>b</p>');
+  await addBoard(join(dir, 'boards'), 'search', folder, { item: 5 });
+  hub = await startHub({ root: join(dir, 'boards'), port: 0, lang: 'ko', cooldown: 0 });
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })).newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto(hub.url + '/b/search/');
+  await visibleFrames(page, 2);
+  const tools = page.locator('#review-tools .agent');
+  const button = tools.locator('.agent-send');
+  await button.waitFor();
+  assert.equal(await button.textContent(), '에이전트에게 보내기');
+  assert.equal(await button.isDisabled(), true);
+
+  const saved = apiSave(page);
+  await page.locator('.frame').first().locator('.chip-adopt').click();
+  await saved;
+  await page.waitForFunction(() => document.querySelector('#review-tools .agent-count').textContent === '1');
+  assert.equal(await button.getAttribute('aria-label'), '에이전트에게 보내기 · 새 피드백 1개');
+  // No webhook yet: the press says where to set it.
+  await button.click();
+  await tools.locator('.agent-result.is-error').waitFor();
+  assert.match(await tools.locator('.agent-result').textContent(), /보드 목록의 ⚙ 설정에서/);
+
+  const list = await page.context().newPage();
+  await list.goto(hub.url + '/');
+  await list.click('#settings-toggle');
+  await list.fill('#webhook', `http://127.0.0.1:${hook.address().port}/hook/abcd1234`);
+  await list.click('#webhook-form button[type=submit]');
+  await list.waitForFunction(() => document.getElementById('webhook-state').textContent.includes('끝 1234'));
+  assert.equal(await list.inputValue('#webhook'), '');
+  await list.reload();
+  assert.match(await list.locator('#webhook-state').textContent(), /^설정되어 있어요 · 끝 1234$/);
+  assert.ok(!(await list.content()).includes('abcd1234'));
+  await list.close();
+
+  await button.click();
+  await tools.locator('.agent-result.is-ok').waitFor();
+  assert.equal(await tools.locator('.agent-result').textContent(), '보냈어요');
+  assert.equal(await button.isDisabled(), true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].board, 'search');
+  assert.equal(calls[0].item, 5);
+
+  // One by one: the same button sits in the viewer bar.
+  await page.locator('#review-start').click();
+  const bar = page.locator('#viewer .agent');
+  await bar.waitFor();
+  assert.equal(await bar.locator('.agent-send').isDisabled(), true);
+  const next = apiSave(page);
+  await page.click('#viewer-actions [data-status=reject]');
+  await next;
+  await page.waitForFunction(() => !document.querySelector('#viewer .agent-send').disabled);
+  reply = 503;
+  await bar.locator('.agent-send').click();
+  await bar.locator('.agent-result.is-error').waitFor();
+  assert.equal(await bar.locator('.agent-result').textContent(), '웹훅이 오류를 돌려줬어요 (503)');
+  assert.equal(await bar.locator('.agent-label').textContent(), '다시 시도');
+  reply = 200;
+  await bar.locator('.agent-send').click();
+  await bar.locator('.agent-result.is-ok').waitFor();
+  assert.equal(await bar.locator('.agent-label').textContent(), '에이전트에게 보내기');
+  assert.equal(calls.length, 3);
+  assert.match(calls[2].new_feedback, /제외 \[reject\]/);
+});
+
+test('the send button stays hidden outside the hub', async t => {
+  const { page } = await openBoard(t, true);
+  await visibleFrames(page, 14);
+  await page.waitForTimeout(600);
+  assert.equal(await page.locator('[data-agent]').first().isHidden(), true);
+  assert.equal(await page.locator('#viewer [data-agent]').isHidden(), true);
+});

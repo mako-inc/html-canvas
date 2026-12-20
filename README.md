@@ -121,7 +121,9 @@ Feedback translates headings and labels only. Decision keys such as `[adopt]`, f
 
 ```sh
 html-canvas hub add search ~/work/app/prototypes/search   # link a board, print its URL
-html-canvas hub list                                       # name, URL, linked folder
+html-canvas hub add search ~/work/app/prototypes/search --item 12   # with its Orca item
+html-canvas hub set search --no-item                       # or --item N
+html-canvas hub list                                       # name, URL, linked folder, item
 html-canvas hub rm search                                  # remove the link only
 html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 ```
@@ -131,6 +133,7 @@ html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 - The hub binds to `127.0.0.1` only. Put a tunnel with access control (for example Cloudflare Tunnel with Access) in front of it and pass its host name with `--allow-host` so requests carrying that `Host` and `Origin` are accepted. Previews stay in the same sandbox as the local viewer.
 - Inside a board, a list of every board sits on the left, most recently changed first. A blue dot marks a board whose prototype files were added or changed since this browser last opened it; decisions and comments do not count. The hub's list page shows the same dot. `[` or Cmd/Ctrl+\\ collapses the list to a narrow strip, and the browser remembers it. A standalone board and an exported review have no list.
 - The list page and the viewers follow each browser's language, like a single board. `html-canvas hub --lang ko` sets the default for both and the language of every `feedback.md`. `?lang=` on the list page overrides it for one visit.
+- **Send to agent.** On the hub, the viewer shows a "Send to agent" button in both the board view and the one-by-one bar. It is enabled once there are decisions or comments that were not sent yet, and shows how many. A press makes the hub `POST` JSON to an agent webhook (for example an Orca automation): `{board, url, item, new_feedback, feedback, sent_at}`, where `new_feedback` lists what changed since the last send and `feedback` is the full `feedback.md`. The webhook URL is a secret: paste it under ⚙ Settings on the hub's first page. It is stored in `<root>/.hub-secrets.json` (mode 0600) and the page only shows that it is set and its last four characters. Requests time out after 10 seconds, a board can send once every 10 seconds, and the button shows "Sent" or the error with a retry. `--item N` is kept in `<root>/.hub.json`; what was last sent is in `<root>/.hub-sent.json`.
 - `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
 
 To keep the hub running on macOS, check out a fixed commit somewhere other than your working copy and install a LaunchAgent from it. See [docs/hub.md](docs/hub.md) for updating it.

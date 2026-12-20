@@ -898,6 +898,7 @@
       });
     });
     renderLangMenu();
+    renderAgent();
   }
 
   function renderLangMenu() {
@@ -1111,6 +1112,72 @@
     }
   }
 
+
+  /* ------------------------------ send to agent ----------------------------- */
+
+  // Only the hub answers api/agent; elsewhere the button stays hidden.
+  var agent = { on: false, pending: 0, busy: false, result: '', tone: '', timer: null, loading: null };
+
+  function renderAgent() {
+    d.querySelectorAll('[data-agent]').forEach(function (box) {
+      box.hidden = !agent.on;
+      var button = box.querySelector('.agent-send');
+      var count = !agent.busy && agent.pending > 0 ? String(agent.pending) : '';
+      var label = agent.busy ? t('agent.sending') : agent.tone === 'error' && agent.pending > 0 ? t('agent.retry') : t('agent.send');
+      setText(box.querySelector('.agent-label'), label);
+      setText(box.querySelector('.agent-count'), count);
+      button.disabled = agent.busy || agent.pending < 1;
+      button.setAttribute('aria-label', count ? label + ' · ' + t('agent.pending', { count: agent.pending }) : label);
+      var result = box.querySelector('.agent-result');
+      setText(result, agent.result);
+      result.title = agent.result;
+      result.className = 'agent-result' + (agent.tone ? ' is-' + agent.tone : '');
+    });
+  }
+
+  function loadAgent() {
+    if (STANDALONE) return;
+    clearTimeout(agent.loading);
+    agent.loading = setTimeout(function () {
+      fetch('api/agent', { headers: { Accept: 'application/json' } }).then(function (res) {
+        if (res.status === 404) { agent.on = false; return; }
+        if (!res.ok) return;
+        return res.json().then(function (status) {
+          var pending = Math.max(0, Number(status.pending) || 0);
+          if (pending > agent.pending && agent.tone === 'ok') { agent.result = ''; agent.tone = ''; }
+          agent.on = true;
+          agent.pending = pending;
+        });
+      }).catch(function () { /* the button keeps its last state */ }).then(renderAgent);
+    }, 250);
+  }
+
+  async function sendAgent() {
+    if (agent.busy || state.editing) return;
+    if (!await saver.flush()) return;
+    agent.busy = true;
+    agent.result = '';
+    agent.tone = '';
+    clearTimeout(agent.timer);
+    renderAgent();
+    try {
+      var status = await apiPost('api/agent', {});
+      agent.pending = Math.max(0, Number(status.pending) || 0);
+      agent.result = t('agent.sent');
+      agent.tone = 'ok';
+      agent.timer = setTimeout(function () {
+        if (agent.tone === 'ok') { agent.result = ''; agent.tone = ''; renderAgent(); }
+      }, 8000);
+    } catch (err) {
+      agent.result = err && err.message ? err.message : t('error.network');
+      agent.tone = 'error';
+    } finally {
+      agent.busy = false;
+      renderAgent();
+      if (agent.tone === 'error') loadAgent();
+    }
+  }
+
   /* ------------------------------- board state ------------------------------ */
 
   function applyBoard(board) {
@@ -1140,6 +1207,7 @@
     scheduleRender();
     if (state.interacting) frameCamera(state.interacting);
     else if (state.autoFit) fitAll();
+    loadAgent();
   }
 
   /* Count the lines a description really wraps to at a card width. */
@@ -2246,6 +2314,7 @@
     });
     $('conflict').addEventListener('cancel', event => event.preventDefault());
     $('copy-feedback').addEventListener('click', copyFeedback);
+    d.querySelectorAll('[data-agent] .agent-send').forEach(function (button) { button.addEventListener('click', sendAgent); });
     $('review-start').addEventListener('click', () => stepFrame(1));
     $('viewer-prev').addEventListener('click', () => stepFrame(-1));
     $('viewer-next').addEventListener('click', () => stepFrame(1));

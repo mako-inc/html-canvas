@@ -9,7 +9,7 @@ import { buildPortable, portableLang, readPortable } from '../lib/portable.mjs';
 import { envLang, parseLang, setMessageLanguage, t } from '../lib/i18n.mjs';
 import { feedback } from '../lib/review.mjs';
 import { writeDemo } from '../examples/sidebar/index.mjs';
-import { addBoard, boardPath, listBoards, removeBoard, startHub } from '../lib/hub.mjs';
+import { addBoard, boardPath, listBoards, removeBoard, setBoard, startHub } from '../lib/hub.mjs';
 
 const help = `HTML Canvas — review local HTML prototypes
 
@@ -20,7 +20,8 @@ const help = `HTML Canvas — review local HTML prototypes
   html-canvas export [folder] --out review.html          Save a new standalone review
   html-canvas export --blank --out canvas.html           Make an empty, portable canvas
   html-canvas hub [boards-root] [--port N] [--allow-host H] [--lang L]  Serve every board in one place
-  html-canvas hub add <name> <folder> [--force]          Register a board (link it into the root)
+  html-canvas hub add <name> <folder> [--force] [--item N]  Register a board (link it into the root)
+  html-canvas hub set <name> --item N | --no-item        Change the board's Orca item
   html-canvas hub rm <name>                              Unregister a board (removes the link only)
   html-canvas hub list                                   Show registered boards
   html-canvas --help | --version
@@ -29,7 +30,11 @@ const help = `HTML Canvas — review local HTML prototypes
                       viewer otherwise follows the browser and remembers a choice
                       from its menu. Feedback otherwise follows the snapshot or LANG.
 
-  hub add/rm/list use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
+  --item N            The Orca item a board belongs to, sent with the viewer's
+                      "Send to agent" button. Kept in <root>/.hub.json. The
+                      webhook URL is set on the hub page under Settings.
+
+  hub add/set/rm/list use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
   The printed board URL uses --url, $HTML_CANVAS_HUB_URL, "url" in <root>/.hub.json
   or http://127.0.0.1:8792.`;
 
@@ -41,7 +46,7 @@ function parsePort(value) {
 }
 
 function hubOptions(args) {
-  const sub = ['add', 'rm', 'list'].includes(args[0]) ? args.shift() : 'serve';
+  const sub = ['add', 'set', 'rm', 'list'].includes(args[0]) ? args.shift() : 'serve';
   const opts = { sub, port: 8792, allowHosts: [], positional: [] };
   while (args.length) {
     const flag = args.shift();
@@ -55,18 +60,23 @@ function hubOptions(args) {
     } else if (flag === '--root' && sub !== 'serve') opts.root = args.shift();
     else if (flag === '--url' && sub !== 'serve') opts.url = args.shift();
     else if (flag === '--force' && sub === 'add') opts.force = true;
+    else if (flag === '--item' && (sub === 'add' || sub === 'set')) opts.item = args.shift() ?? '';
+    else if (flag === '--no-item' && sub === 'set') opts.item = null;
     else if (flag.startsWith('-')) throw new Error('Unexpected argument ' + flag);
     else opts.positional.push(flag);
   }
-  const expected = { serve: [0, 1], add: [2, 2], rm: [1, 1], list: [0, 0] }[sub];
+  const expected = { serve: [0, 1], add: [2, 2], set: [1, 1], rm: [1, 1], list: [0, 0] }[sub];
   if (opts.positional.length < expected[0] || opts.positional.length > expected[1]) {
     throw new Error({ serve: 'Usage: html-canvas hub [boards-root]', add: 'Usage: html-canvas hub add <name> <folder>',
+      set: 'Usage: html-canvas hub set <name> --item N | --no-item',
       rm: 'Usage: html-canvas hub rm <name>', list: 'Usage: html-canvas hub list' }[sub]);
   }
   if (sub === 'serve' && opts.positional[0]) opts.root = opts.positional[0];
   opts.root = resolve(opts.root || defaultHubRoot());
   return opts;
 }
+
+const itemLabel = ({ item }) => item == null ? '' : 'item ' + item;
 
 async function hub(args) {
   const opts = hubOptions(args);
@@ -76,8 +86,11 @@ async function hub(args) {
   const base = String(opts.url || process.env.HTML_CANVAS_HUB_URL || saved || 'http://127.0.0.1:8792').replace(/\/+$/, '');
   if (opts.sub === 'add') {
     const [name, folder] = opts.positional;
-    const { target } = await addBoard(opts.root, name, folder, { force: opts.force });
-    return console.log(base + boardPath(name) + '\n' + target);
+    const { target, item } = await addBoard(opts.root, name, folder, { force: opts.force, item: opts.item });
+    return console.log([base + boardPath(name), target, ...(item == null ? [] : [itemLabel({ item })])].join('\n'));
+  }
+  if (opts.sub === 'set') {
+    return console.log(itemLabel(await setBoard(opts.root, opts.positional[0], { item: opts.item })) || 'no item');
   }
   if (opts.sub === 'rm') {
     await removeBoard(opts.root, opts.positional[0]);
@@ -85,7 +98,7 @@ async function hub(args) {
   }
   if (opts.sub === 'list') {
     for (const b of await listBoards(opts.root)) {
-      console.log([b.name, b.missing ? 'missing' : base + boardPath(b.name), b.target].join('\t'));
+      console.log([b.name, b.missing ? 'missing' : base + boardPath(b.name), b.target, itemLabel(b)].join('\t').trimEnd());
     }
     return;
   }
