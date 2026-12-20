@@ -1143,3 +1143,92 @@ test('agent progress: the panel follows each send, and new prototypes raise a fl
   assert.equal(await page.locator('#agent-panel-state').textContent(), '새 시안이 올라왔어요 · 1개');
   assert.equal(await page.locator('#fresh-flag').isHidden(), true, 'an update is announced once per browser');
 });
+
+test('embedded with ?embed=1 a board has no board list, still records it as read, and keeps every review tool', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { createServer } = await import('node:http');
+  const fs = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-embed-e2e-'));
+  const root = join(dir, 'boards');
+  const hook = createServer((req, res) => { req.resume(); req.on('end', () => res.writeHead(200).end()); }).listen(0, '127.0.0.1');
+  await new Promise(r => hook.once('listening', r));
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    hook.closeAllConnections();
+    await new Promise(r => hook.close(r));
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  const folder = join(dir, 'search');
+  const old = new Date(Date.now() - 3600 * 1000);
+  for (const name of ['search', 'nav']) {
+    await fs.mkdir(join(dir, name), { recursive: true });
+    for (const file of ['A', 'B']) {
+      await writeFile(join(dir, name, file + '.html'), `<title>${file}</title><p>${name} ${file}</p>`);
+      await fs.utimes(join(dir, name, file + '.html'), old, old);
+    }
+    await addBoard(root, name, join(dir, name));
+  }
+  await writeFile(join(root, '.hub-secrets.json'), JSON.stringify({ webhook: `http://127.0.0.1:${hook.address().port}/hook` }));
+  hub = await startHub({ root, port: 0, lang: 'ko', cooldown: 0 });
+  const boards = async () => Object.fromEntries((await (await fetch(hub.url + '/api/boards')).json()).map(b => [b.name, b]));
+  assert.equal((await boards()).search.unread, true, 'never opened');
+
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })).newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', e => errors.push(e.message));
+  // Without the trailing slash the redirect keeps the parameter.
+  await page.goto(hub.url + '/b/search?embed=1');
+  assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, '/b/search/?embed=1');
+  await visibleFrames(page, 2);
+
+  // Opening it embedded still marks it read for every browser and the menu bar app.
+  for (let i = 0; i < 50 && (await boards()).search.unread; i++) await new Promise(r => setTimeout(r, 100));
+  const seen = (await boards()).search;
+  assert.equal(seen.unread, false);
+  assert.equal(typeof seen.seenAt, 'string');
+  assert.equal((await boards()).nav.unread, true, 'other boards are untouched');
+
+  // No list, no toggle, and the canvas and floating chrome use the whole width.
+  assert.equal(await page.locator('#lnb, .lnb-toggle').count(), 0);
+  const html = await page.evaluate(() => [...document.documentElement.classList]);
+  assert.ok(html.includes('is-embed'));
+  assert.ok(!html.includes('has-lnb'));
+  assert.ok((await page.locator('#strip').boundingBox()).x < 30);
+  assert.ok((await page.locator('.frame').first().boundingBox()).x < 254);
+  await page.keyboard.press('[');
+  await page.keyboard.press('ControlOrMeta+Backslash');
+  assert.equal(await page.locator('#lnb').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('lnb-collapsed')), false);
+
+  // Decisions, "send to agent" and its progress panel work as in the hub.
+  const saved = apiSave(page);
+  await page.locator('.frame').first().locator('.chip-adopt').click();
+  await saved;
+  await page.waitForFunction(() => !document.querySelector('#review-tools .agent-send').disabled);
+  await page.click('#review-tools .agent-send');
+  await page.locator('#agent-panel .agent-step.is-done').waitFor();
+  const state = JSON.parse(await readFile(join(folder, '.html-canvas', 'state.json'), 'utf8'));
+  assert.equal(state.frames['A.html'].status, 'adopt');
+
+  // A new prototype raises the banner, and stays read because the board is on screen.
+  await writeFile(join(folder, 'C.html'), '<title>C</title><p>new</p>');
+  await page.locator('#fresh-flag').waitFor();
+  await visibleFrames(page, 3);
+  for (let i = 0; i < 50 && (await boards()).search.unread; i++) await new Promise(r => setTimeout(r, 100));
+  assert.equal((await boards()).search.unread, false);
+
+  // One by one: centred in the whole window, address unchanged.
+  await page.getByRole('button', { name: /한 장씩/ }).click();
+  await page.locator('#viewer').waitFor({ state: 'visible' });
+  const view = await page.locator('.frame.is-live .frame-view').boundingBox();
+  assert.ok(Math.abs(view.x + view.width / 2 - 1280 / 2) < 3);
+  assert.equal(new URL(page.url()).search, '?embed=1');
+  assert.equal(await page.locator('#viewer .agent-send').isVisible(), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('#lnb').count(), 0);
+});
