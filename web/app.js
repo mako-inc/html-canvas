@@ -2014,7 +2014,24 @@
     if (rec.notes.length) placeNotes(rec, boxOf(id));
   }
 
-  function setCamera(cam) {
+  /*
+   * The canvas gets its own compositing layer only while a gesture is moving
+   * it. A layer that stays promoted keeps the bitmap it was painted at:
+   * Safari/WKWebView paints it at 1x of its own size and stretches it by the
+   * camera scale, so a frame zoomed in (one by one, or past 100%) turns
+   * blurry. Dropping the hint when the gesture settles repaints at the real
+   * scale.
+   */
+  var MOVE_SETTLE_MS = 160;
+  var moveTimer = 0;
+  function markMoving() {
+    if (!world.classList.contains('is-moving')) world.classList.add('is-moving');
+    clearTimeout(moveTimer);
+    moveTimer = setTimeout(function () { world.classList.remove('is-moving'); }, MOVE_SETTLE_MS);
+  }
+
+  function setCamera(cam, moving) {
+    if (moving) markMoving();
     state.camera = cam;
     applyCamera();
   }
@@ -2389,7 +2406,7 @@
       cam.x += cx - pinch.cx;
       cam.y += cy - pinch.cy;
       state.autoFit = false;
-      setCamera(cam);
+      setCamera(cam, true);
       return;
     }
     if (!drag) return;
@@ -2398,7 +2415,7 @@
     if (!drag.moved) { drag.moved = true; d.body.classList.add('is-dragging'); }
     if (drag.kind === 'pan') {
       state.autoFit = false;
-      setCamera({ scale: drag.cam.scale, x: drag.cam.x + dx, y: drag.cam.y + dy });
+      setCamera({ scale: drag.cam.scale, x: drag.cam.x + dx, y: drag.cam.y + dy }, true);
     } else if (drag.kind === 'frame') {
       var s = state.camera.scale;
       drag.box.x = Math.round(drag.ox + dx / s);
@@ -2461,13 +2478,13 @@
     var cam = state.camera;
     state.autoFit = false;
     if (event.shiftKey) {
-      setCamera({ scale: cam.scale, x: cam.x - (event.deltaX || event.deltaY), y: cam.y });
+      setCamera({ scale: cam.scale, x: cam.x - (event.deltaX || event.deltaY), y: cam.y }, true);
       return;
     }
     var delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 400 : 1);
     if (event.ctrlKey || event.metaKey) delta *= 1.6;
     var factor = clamp(Math.exp(-delta * 0.0016), 0.5, 2);
-    setCamera(zoomAt(cam, event.clientX, event.clientY, cam.scale * factor));
+    setCamera(zoomAt(cam, event.clientX, event.clientY, cam.scale * factor), true);
   }
 
   function onKeyDown(event) {

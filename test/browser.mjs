@@ -284,6 +284,32 @@ test('a refresh deferred by a pan runs when the pointer returns', async t => {
   await visibleFrames(page, 2);
 });
 
+test('the canvas is a compositing layer only mid-gesture, so zoomed frames repaint sharp', async t => {
+  const { page, root } = await openBoard(t);
+  await writeFile(join(root, 'A.html'), '<meta name="canvas-width" content="1280"><meta name="canvas-height" content="800"><title>A</title><p>text</p>');
+  await visibleFrames(page, 1);
+  const hint = () => page.evaluate(() => getComputedStyle(document.getElementById('world')).willChange);
+  // A layer kept promoted is stretched as a bitmap when zoomed (blurry in Safari/WKWebView).
+  assert.equal(await hint(), 'auto');
+  const point = await page.evaluate(() => {
+    for (let y = 100; y < innerHeight - 80; y += 30) {
+      for (let x = 80; x < innerWidth - 80; x += 30) {
+        if (document.elementFromPoint(x, y) === document.getElementById('stage')) return { x, y };
+      }
+    }
+    return null;
+  });
+  assert.ok(point, 'an empty canvas point exists');
+  await page.mouse.move(point.x, point.y);
+  await page.mouse.wheel(0, -200);
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('world')).willChange === 'transform');
+  await page.waitForFunction(() => getComputedStyle(document.getElementById('world')).willChange === 'auto');
+  // One by one: the camera jumps without a gesture and the layer stays unpromoted.
+  await page.locator('.frame .frame-view').first().dblclick();
+  await page.waitForFunction(() => document.body.classList.contains('is-viewing'));
+  assert.equal(await hint(), 'auto');
+});
+
 test('a conflict between two tabs never overwrites the earlier save without a choice', { timeout: 18000 }, async t => {
   const { page, root, fetchBoard } = await openBoard(t);
   await writeFile(join(root, 'review.html'), '<title>One</title><p>Choice</p>');
