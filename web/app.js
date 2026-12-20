@@ -1594,6 +1594,7 @@
   }
 
   function mount(rec, f) {
+    rec.loaded = new Promise(function (resolve) { rec.ifr.addEventListener('load', resolve, { once: true }); });
     // Keyboard events in the sandbox do not bubble to the canvas.
     rec.ifr.setAttribute('srcdoc', injectEscapeScript(f.html));
     rec.srcdoc = f.html;
@@ -2684,6 +2685,45 @@
     if (state.autoFit && !state.interacting) fitAll();
   }
 
+  /*
+   * The page stays hidden (html.is-booting in style.css) until the board is
+   * laid out and the frames in view have loaded, at most REVEAL_WAIT_MS, so
+   * the first thing on screen is the whole board. Going from board to board,
+   * the browser keeps the board before on screen until then.
+   */
+  var REVEAL_WAIT_MS = 800;
+  function reveal() {
+    var root = d.documentElement;
+    if (!root.classList.contains('is-booting')) return;
+    var shown = false;
+    function show() {
+      if (shown) return;
+      shown = true;
+      requestAnimationFrame(function () {
+        root.classList.remove('is-booting');
+        // The view transition from the board before (style.css) ends here.
+        var vt = global.__canvasTransition;
+        global.__canvasTransition = null;
+        if (vt) requestAnimationFrame(function () { vt.skipTransition(); });
+      });
+    }
+    var waiting = [];
+    frameEls.forEach(function (rec) { if (rec.mounted && rec.loaded) waiting.push(rec.loaded); });
+    Promise.all(waiting).then(show);
+    setTimeout(show, REVEAL_WAIT_MS);
+  }
+
+  // The board the server put in the page (lib/server.mjs withBoard), if any.
+  function pageBoard() {
+    var node = $('board-data');
+    if (!node) return null;
+    node.remove();
+    try {
+      var board = JSON.parse(node.textContent);
+      return board && typeof board === 'object' && Array.isArray(board.frames) ? board : null;
+    } catch (e) { return null; }
+  }
+
   function boot() {
     if (d.fonts && d.fonts.ready) d.fonts.ready.then(remeasureDescs, function () {});
     lang = readLang();
@@ -2693,17 +2733,21 @@
     if (STANDALONE) {
       applyBoard(global.__CANVAS__, null);
       fitAll();
+      reveal();
       return;
     }
-    apiBoard().then(function (board) {
+    var first = pageBoard();
+    (first ? Promise.resolve(first) : apiBoard()).then(function (board) {
       if (board) applyBoard(board, null);
       else { state.layout = computeLayout([]); render(); }
       fitAll();
+      reveal();
       connectEvents();
     }).catch(function (err) {
       state.error = err && err.message ? err.message : t('error.server');
       state.layout = computeLayout([]);
       render();
+      reveal();
       connectEvents();
     });
   }

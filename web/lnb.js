@@ -25,6 +25,7 @@
   var MOVED_KEY = 'html-canvas.seen.moved';
   var COLLAPSED_KEY = 'html-canvas.lnb.collapsed';
   var SCROLL_KEY = 'html-canvas.lnb.scroll';
+  var LIST_KEY = 'html-canvas.lnb.list';
   var POLL_MS = 30000;
   var PANEL = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"></rect><path d="M6.5 3v10"></path></svg>';
 
@@ -259,7 +260,15 @@
       listEl.scrollTop = scroll;
     }
 
-    var watch = watchBoard(current, fetchBoards, function (list) { boards = list; render(); });
+    // The list as the page before last read it, so the new page shows it
+    // from its first paint; the hub's answer replaces it a moment later.
+    try { boards = JSON.parse(read('sessionStorage', LIST_KEY)); } catch (e) { boards = null; }
+    if (!Array.isArray(boards)) boards = null;
+    var watch = watchBoard(current, fetchBoards, function (list) {
+      boards = list;
+      render();
+      write('sessionStorage', LIST_KEY, JSON.stringify(list));
+    });
 
     toggle.addEventListener('click', function () { setCollapsed(!collapsed, true); });
     listEl.addEventListener('click', function (event) {
@@ -284,7 +293,9 @@
     new MutationObserver(render).observe(root, { attributes: true, attributeFilter: ['lang'] });
 
     setCollapsed(collapsed, false);
+    render();
     var saved = Number(read('sessionStorage', SCROLL_KEY));
+    if (saved > 0) listEl.scrollTop = saved;
     watch.then(function () { if (saved > 0) listEl.scrollTop = saved; });
   }
 
