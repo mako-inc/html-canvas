@@ -54,6 +54,10 @@ test('the hub lists boards and serves each viewer under /b/<name>/', async t => 
   const redirect = await fetch(url + '/b/search', { redirect: 'manual' });
   assert.equal(redirect.status, 308);
   assert.equal(redirect.headers.get('location'), '/b/search/');
+  // ?embed=1 (and ?lang=) survive the trailing-slash redirect.
+  const embedded = await fetch(url + '/b/search?embed=1&lang=ko', { redirect: 'manual' });
+  assert.equal(embedded.status, 308);
+  assert.equal(embedded.headers.get('location'), '/b/search/?embed=1&lang=ko');
   const viewer = await (await fetch(url + '/b/search/')).text();
   assert.match(viewer, /<script src="app.js"><\/script>/);
   assert.equal((await fetch(url + '/b/search/app.js')).status, 200);
@@ -141,6 +145,11 @@ test('a board whose folder disappeared is listed as missing and the hub keeps se
   assert.match(await (await fetch(url + '/', { headers: { 'Accept-Language': 'ko-KR,ko;q=0.9' } })).text(), /누락/);
   assert.match(await (await fetch(url + '/')).text(), /Missing/);
   assert.equal((await fetch(url + '/b/nav/')).status, 404);
+  assert.match(await (await fetch(url + '/b/nav/')).text(), /href="\/"/);
+  // Inside another app the missing page has no link back to the hub list.
+  const embedded = await fetch(url + '/b/nav/?embed=1');
+  assert.equal(embedded.status, 404);
+  assert.doesNotMatch(await embedded.text(), /href=/);
   assert.equal((await fetch(url + '/b/nav/api/board')).status, 404);
   assert.equal((await fetch(url + '/b/search/api/board')).status, 200);
 });

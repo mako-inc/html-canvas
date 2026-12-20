@@ -12,6 +12,8 @@
  * The first time a browser finds the hub without any seen time, it hands that
  * list over once (POST /api/seen), taking boards it never listed as read the
  * way the old first visit did.
+ * With ?embed=1 (a host app such as Usage Meter shows the board next to its
+ * own list) the board page gets no list, only the seen record.
  * Board names are written with textContent only.
  */
 (function (global) {
@@ -116,6 +118,37 @@
     return fetchList().then(function (list) {
       return moveSeen(list).then(function (moved) { return moved ? fetchList() : list; }, function () { return list; });
     });
+  }
+
+  /* ------------------------------ the open board ------------------------------ */
+
+  // Opening the board marks it read; so does a change that arrives while it
+  // is on screen. onList gets every list read, after this board is marked.
+  // Resolves after the first read. load is fetchBoards, or fetchList where
+  // there is no old seen list to hand over.
+  function watchBoard(current, load, onList) {
+    var opened = false;
+    function markSeen(mine) {
+      if (!mine || mine.missing || d.hidden || (opened && !mine.unread)) return Promise.resolve();
+      opened = true;
+      return post('api/seen', {}).then(function (res) {
+        mine.seenAt = res.seenAt;
+        mine.unread = false;
+      }, function () { opened = false; });
+    }
+
+    function update() {
+      return load().then(function (list) {
+        return markSeen(list.filter(function (b) { return b.name === current; })[0]).then(function () { onList(list); });
+      }).catch(function () { /* keep the last list */ });
+    }
+
+    d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
+    // The viewer found new prototypes on this board: read the list now, so
+    // its time and the other boards' dots match what is on screen.
+    global.addEventListener('html-canvas:changed', function () { if (!d.hidden) update(); });
+    setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
+    return update();
   }
 
   /* ------------------------------- board sidebar ------------------------------ */
@@ -226,24 +259,7 @@
       listEl.scrollTop = scroll;
     }
 
-    // Opening the board marks it read; so does a change that arrives while
-    // it is on screen.
-    var opened = false;
-    function markSeen(mine) {
-      if (!mine || mine.missing || d.hidden || (opened && !mine.unread)) return Promise.resolve();
-      opened = true;
-      return post('api/seen', {}).then(function (res) {
-        mine.seenAt = res.seenAt;
-        mine.unread = false;
-      }, function () { opened = false; });
-    }
-
-    function update() {
-      return fetchBoards().then(function (list) {
-        boards = list;
-        return markSeen(list.filter(function (b) { return b.name === current; })[0]);
-      }).then(render).catch(function () { /* keep the last list */ });
-    }
+    var watch = watchBoard(current, fetchBoards, function (list) { boards = list; render(); });
 
     toggle.addEventListener('click', function () { setCollapsed(!collapsed, true); });
     listEl.addEventListener('click', function (event) {
@@ -262,19 +278,14 @@
       event.preventDefault();
       setCollapsed(!collapsed, true);
     });
-    d.addEventListener('visibilitychange', function () { if (!d.hidden) update(); });
-    // The viewer found new prototypes on this board: read the list now, so
-    // its time and the other boards' dots match what is on screen.
-    global.addEventListener('html-canvas:changed', function () { if (!d.hidden) update(); });
     global.addEventListener('storage', function (event) {
       if (event.key === COLLAPSED_KEY && (event.newValue === '1') !== collapsed) setCollapsed(event.newValue === '1', false);
     });
     new MutationObserver(render).observe(root, { attributes: true, attributeFilter: ['lang'] });
-    setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
 
     setCollapsed(collapsed, false);
     var saved = Number(read('sessionStorage', SCROLL_KEY));
-    update().then(function () { if (saved > 0) listEl.scrollTop = saved; });
+    watch.then(function () { if (saved > 0) listEl.scrollTop = saved; });
   }
 
   /* ------------------------------ hub list page ------------------------------- */
@@ -298,8 +309,23 @@
     setInterval(function () { if (!d.hidden) update(); }, POLL_MS);
   }
 
+  /* --------------------------------- embedded -------------------------------- */
+
+  // ?embed=1: the board sits inside another app (Usage Meter) that has its
+  // own board list beside it, so no list and no toggle here. The board is
+  // still marked read. One-by-one view and the panels stay on this page, so
+  // the address keeps the parameter. A host app has no old seen list of its
+  // own, so nothing is handed over: only this board is marked.
+  function embedded() {
+    try { return new URLSearchParams(global.location.search).get('embed') === '1'; } catch (e) { return false; }
+  }
+
   function start() {
-    if (d.getElementById('stage') && currentName()) sidebar();
+    var board = d.getElementById('stage') && currentName();
+    if (board && embedded()) {
+      d.documentElement.classList.add('is-embed');
+      watchBoard(board, fetchList, function () {});
+    } else if (board) sidebar();
     else if (d.querySelector('tr[data-board]') || d.querySelector('main')) hubPage();
   }
   if (d.readyState === 'loading') d.addEventListener('DOMContentLoaded', start);
