@@ -173,23 +173,51 @@ body.is-placing .frame.is-placing .frame-view { cursor: crosshair; }
 
 .frame-desc {
   margin: 0;
-  height: 66px;
   padding: 9px 12px;
   border-top: 1px solid var(--line-2);
   border-radius: 0 0 10px 10px;
   background: #fff;
   color: var(--ink-2);
   font-size: 14px;
-  line-height: 1.56;
   overflow: hidden;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
 }
+/* Every line wraps to the card width; app.js sizes the block in whole lines. */
+.frame-desc-text, #viewer-desc-text {
+  margin: 0;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.frame-desc.is-folded .frame-desc-text, #viewer-desc.is-folded #viewer-desc-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.frame-desc.is-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: layout paint;
+}
+.frame-desc-more, #viewer-desc-more {
+  display: block;
+  height: 26px;
+  margin: 0;
+  padding: 4px 0 0;
+  border: 0;
+  background: none;
+  color: var(--violet);
+  font: 600 13px/22px var(--font);
+  cursor: pointer;
+}
+.frame-desc-more:hover, #viewer-desc-more:hover { text-decoration: underline; }
+.frame-desc-more[hidden], #viewer-desc-more[hidden] { display: none; }
 
 /* ------------------------------- annotations ------------------------------- */
 
-.frame-desc::before { content: "✦ "; color: var(--violet); margin-right: 3px; }
+.frame-desc-text::before, #viewer-desc-text::before { content: "✦ "; color: var(--violet); margin-right: 3px; }
 .frame-view:last-of-type { border-radius: 0 0 9px 9px; }
 .frame:not(:has(.frame-desc:not([hidden]))) .frame-view { border-radius: 0 0 9px 9px; }
 .frame:focus-within, .frame:has(.is-selected) { z-index: 4; }
@@ -374,6 +402,7 @@ body.is-notes-hidden .note-leader { display: none; }
 [data-tip]:hover::after, [data-tip]:focus-visible::after { opacity: 1; }
 .chip[data-tip]::after { bottom: auto; top: calc(100% + 6px); }
 .pin[data-tip]::after { bottom: calc(100% + 4px); }
+.pin[data-tip] { position: absolute; } /* a tooltip must not pull the pin out of place */
 
 .help {
   position: fixed;
@@ -557,13 +586,23 @@ body.is-panning .stage, body.is-panning .frame { cursor: grab; }
 #viewer-title { font-weight:600; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 #viewer-size, #viewer kbd { font-size:12px; color:var(--muted); }
 #viewer kbd { padding:2px 4px; border:1px solid var(--line); border-radius:4px; }
-.is-viewing :is(#review-tools,.strip,.toolbar,.minimap,.heads,.wires,.help,.frame:not(.is-live),.pins,.frame-bar,.frame-desc) { visibility:hidden; }
+.is-viewing :is(#review-tools,.strip,.toolbar,.minimap,.heads,.wires,.help,.frame:not(.is-live),.frame-bar,.frame-desc) { visibility:hidden; }
 .is-viewing .frame.is-live { background:transparent; border-color:transparent; box-shadow:none; }
+/* Pins and their comments stay on the prototype while viewing it on its own; other cards hide theirs. */
+.is-viewing .frame:not(.is-live) .pins { visibility:hidden; }
 .is-viewing .frame-view { border-radius:6px; box-shadow:0 3px 20px #26231b18,0 0 0 1px #26231b16; cursor:auto; }
 .is-viewing .frame-view::after { display:none; }
 .is-viewing .frame.is-live iframe { opacity:1; }
 .is-viewing .stage { cursor:zoom-out; }
 @media(max-width:520px) { #viewer-size, #viewer kbd { display:none } }
+#viewer-desc {
+  position:fixed; left:50%; bottom:14px; transform:translateX(-50%); z-index:20;
+  width:min(720px, calc(100vw - 24px)); padding:10px 14px;
+  background:white; border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow);
+  color:var(--ink-2); font-size:14.5px;
+}
+#viewer-desc.is-open { max-height:42vh; overflow:auto; overscroll-behavior:contain; }
+body:not(.is-viewing) #viewer-desc { display:none; }
 
 
 /* Notes and conflict controls stay legible at every zoom level. */

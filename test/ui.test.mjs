@@ -541,3 +541,28 @@ it('horizontal wires route below sibling blockers instead of crossing behind the
     if (w.d) assert.match(w.d, /^[MVHQLZC0-9\-. ]+$/);
   }
 });
+
+it('a description takes the whole lines it wraps to, folds only when very long, and pushes cards below it', () => {
+  const lines = { short: 1, medium: 5, long: 14 };
+  const descLines = text => lines[text];
+  const frames = [
+    frame('base.html', { width: 600, height: 510, description: 'short' }),
+    frame('A.html', { parent: 'base.html', width: 600, height: 510, description: 'medium' }),
+    frame('B.html', { parent: 'base.html', width: 600, height: 510, description: 'long' }),
+    frame('C.html', { parent: 'A.html', width: 600, height: 510, description: 'medium' })
+  ];
+  const L = api.computeLayout(frames, { descLines });
+  const by = id => L.byId.get(id);
+  assert.equal(by('base.html').descH, C.DESC_PAD + C.DESC_LINE);
+  assert.equal(by('A.html').descH, C.DESC_PAD + 5 * C.DESC_LINE, 'five lines show without folding');
+  assert.equal(by('A.html').descFold, false);
+  assert.equal(by('B.html').descFold, true);
+  assert.equal(by('B.html').descH, C.DESC_PAD + C.DESC_PEEK * C.DESC_LINE + C.DESC_MORE);
+  assertNoOverlap(L);
+  const open = api.computeLayout(frames, { descLines, descOpen: new Set(['B.html']) });
+  assert.equal(open.byId.get('B.html').descH, C.DESC_PAD + 14 * C.DESC_LINE + C.DESC_MORE);
+  assertNoOverlap(open);
+  // Without a page to measure, a rough count still gives long text more room.
+  const est = api.computeLayout([frame('x.html', { description: '긴 설명 '.repeat(40) })]);
+  assert.ok(est.items[0].descH > C.DESC_PAD + 2 * C.DESC_LINE);
+});

@@ -637,3 +637,171 @@ test('a Korean export opens offline in Korean and copies Korean feedback', async
   assert.match(copied, /왼쪽에서 50%, 위에서 50%: 제목을 더 크게/);
   assert.equal(await page.textContent('#toast'), '피드백을 복사했습니다. AI에게 붙여 넣으세요.');
 });
+
+test('descriptions wrap to the card, fold only when very long, and stay whole in the viewer and an export', async t => {
+  const { page, root, dir } = await openBoard(t, false, { locale: 'ko-KR', lang: 'ko' });
+  const page_ = (title, extra) => `<title>${title}</title><meta name="canvas-width" content="600"><meta name="canvas-height" content="510">${extra}`;
+  const short = '짧은 설명.';
+  const medium = '버튼 셋을 같은 크기의 박스 없는 아이콘으로, 제목은 신호등 옆 왼쪽에 굵게, 설정도 같은 줄(‹ 설정). 대가: 글자 라벨이 없어 처음엔 툴팁에 기대야 함. 줄 중간이 잘리면 안 됩니다.';
+  const long = Array.from({ length: 16 }, (_, i) => `${i + 1}번째 문장은 프레임 폭에 맞춰 줄바꿈되어야 하고 끝까지 읽을 수 있어야 합니다.`).join(' ');
+  await writeFile(join(root, 'base.html'), page_('Base', `<meta name="canvas-description" content="${short}">`));
+  await writeFile(join(root, 'A.html'), page_('A', `<meta name="canvas-parent" content="base.html"><meta name="canvas-description" content="${medium}">`));
+  await writeFile(join(root, 'B.html'), page_('B', `<meta name="canvas-parent" content="base.html"><meta name="canvas-description" content="${long}">`));
+  await writeFile(join(root, 'C.html'), page_('C', `<meta name="canvas-parent" content="A.html"><meta name="canvas-description" content="${medium}">`));
+  await visibleFrames(page, 4);
+
+  const check = async label => page.evaluate(label => {
+    const out = { cards: {}, overlaps: [] };
+    const frames = [...document.querySelectorAll('.frame')];
+    for (const frame of frames) {
+      const text = frame.querySelector('.frame-desc-text');
+      const desc = frame.querySelector('.frame-desc');
+      const more = frame.querySelector('.frame-desc-more');
+      const lineH = parseFloat(getComputedStyle(text).lineHeight);
+      // Every shown line is whole: the block ends exactly on a line boundary.
+      if (Math.abs(text.clientHeight / lineH - Math.round(text.clientHeight / lineH)) > 0.01) {
+        throw new Error(`${label}: ${frame.dataset.id} shows a partial line`);
+      }
+      if (desc.scrollHeight > desc.clientHeight + 1) throw new Error(`${label}: ${frame.dataset.id} overflows its block`);
+      out.cards[frame.dataset.id] = {
+        lines: Math.round(text.clientHeight / lineH), full: Math.round(text.scrollHeight / lineH),
+        more: more.hidden ? null : more.textContent, height: frame.offsetHeight
+      };
+    }
+    const rect = f => ({ x: f.offsetLeft, y: f.offsetTop, w: f.offsetWidth, h: f.offsetHeight, id: f.dataset.id });
+    const boxes = frames.map(rect);
+    for (let i = 0; i < boxes.length; i++) {
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i], b = boxes[j];
+        if (a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h) out.overlaps.push(a.id + ' x ' + b.id);
+      }
+    }
+    // The branch arrow into a child lands on its top edge or its side, never inside a description.
+    return out;
+  }, label);
+
+  let state = await check('collapsed');
+  assert.deepEqual(state.overlaps, []);
+  assert.equal(state.cards['base.html'].lines, 1);
+  assert.ok(state.cards['A.html'].lines >= 3, 'a medium description wraps to all of its lines');
+  assert.equal(state.cards['A.html'].lines, state.cards['A.html'].full, 'nothing of a medium description is hidden');
+  assert.equal(state.cards['A.html'].more, null);
+  assert.equal(state.cards['B.html'].lines, 4, 'a very long description folds to a few whole lines');
+  assert.ok(state.cards['B.html'].full > 7);
+  assert.equal(state.cards['B.html'].more, '더 보기');
+
+  // Zoomed out, the cards still never overlap and the folded text stays whole.
+  for (let i = 0; i < 4; i++) await page.click('#zoom-out');
+  assert.deepEqual((await check('zoomed out')).overlaps, []);
+
+  const before = state.cards['B.html'].height;
+  await page.locator('[data-id="B.html"] .frame-desc-more').click();
+  state = await check('expanded');
+  assert.deepEqual(state.overlaps, [], 'opening a long description pushes the cards below it');
+  assert.equal(state.cards['B.html'].lines, state.cards['B.html'].full);
+  assert.equal(state.cards['B.html'].more, '접기');
+  assert.ok(state.cards['B.html'].height > before);
+  await page.locator('[data-id="B.html"] .frame-desc-more').click();
+  assert.equal((await check('folded again')).cards['B.html'].height, before);
+
+  // One by one, the caption below the prototype shows the same text.
+  await page.click('#review-start');
+  const caption = page.locator('#viewer-desc');
+  await caption.waitFor();
+  while (!(await page.locator('[data-id="B.html"].is-live').count())) await page.click('#viewer-next');
+  assert.equal(await page.textContent('#viewer-desc-text'), long);
+  assert.equal(await page.textContent('#viewer-desc-more'), '더 보기');
+  await page.click('#viewer-desc-more');
+  const shown = await page.evaluate(() => {
+    const text = document.getElementById('viewer-desc-text');
+    const box = document.getElementById('viewer-desc');
+    const view = document.querySelector('.frame.is-live .frame-view').getBoundingClientRect();
+    return { whole: text.scrollHeight <= text.clientHeight + 1, viewBottom: view.bottom, captionTop: box.getBoundingClientRect().top };
+  });
+  assert.ok(shown.whole, 'the expanded caption shows every line');
+  assert.ok(shown.viewBottom <= shown.captionTop, 'the caption never covers the prototype');
+  await page.click('#viewer-back');
+  await caption.waitFor({ state: 'hidden' });
+
+  // An exported review lays the descriptions out the same way.
+  const file = join(dir, 'review.html');
+  const downloaded = page.waitForEvent('download');
+  await page.click('#tool-export');
+  await (await downloaded).saveAs(file);
+  await page.goto(pathToFileURL(file).href);
+  await visibleFrames(page, 4);
+  const exported = await check('exported');
+  assert.deepEqual(exported.overlaps, []);
+  assert.equal(exported.cards['A.html'].lines, exported.cards['A.html'].full);
+  assert.equal(exported.cards['B.html'].more, '더 보기');
+});
+
+test('one by one, pins stay where they were left, open their comment, and new ones can be added and edited', async t => {
+  const { page, root, fetchBoard } = await openBoard(t, false, { locale: 'ko-KR', lang: 'ko' });
+  await writeFile(join(root, 'C.html'), '<title>C</title><meta name="canvas-width" content="600"><meta name="canvas-height" content="510"><button id="b" onclick="this.textContent=\'눌림\'" style="margin:200px">시안 버튼</button>');
+  await visibleFrames(page, 1);
+  const frame = page.locator('[data-id="C.html"]');
+  const saved = apiSave(page);
+  await frame.locator('.chip-note').click();
+  const box = await frame.locator('.frame-view').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.05, box.y + box.height * 0.91);
+  await page.fill('#note-input', '초기화 표시를 스위치로');
+  await page.getByRole('button', { name: '메모 저장' }).click();
+  await saved;
+
+  // Where a pin sits, as a fraction of the prototype.
+  const pinAt = index => page.evaluate(i => {
+    const live = document.querySelector('[data-id="C.html"]');
+    const pin = live.querySelectorAll('.pin')[i].getBoundingClientRect();
+    const view = live.querySelector('.frame-view').getBoundingClientRect();
+    return {
+      x: (pin.x + pin.width / 2 - view.x) / view.width, y: (pin.y + pin.height / 2 - view.y) / view.height,
+      visible: getComputedStyle(live.querySelectorAll('.pin')[i]).visibility === 'visible', size: pin.width
+    };
+  }, index);
+  const onBoard = await pinAt(0);
+  assert.ok(Math.abs(onBoard.x - 0.05) < 0.01 && Math.abs(onBoard.y - 0.91) < 0.01, 'the pin sits where it was clicked');
+
+  await page.click('#review-start');
+  await page.locator('[data-id="C.html"].is-live').waitFor();
+  const viewed = await pinAt(0);
+  assert.ok(viewed.visible, 'the pin shows while viewing one by one');
+  assert.ok(Math.abs(viewed.x - onBoard.x) < 0.005 && Math.abs(viewed.y - onBoard.y) < 0.005, 'at the same place on the prototype');
+  assert.ok(viewed.size < 20, 'at screen size, not magnified with the prototype');
+
+  // The prototype still works, and a click on it never drops a pin by itself.
+  const proto = page.frameLocator('[data-id="C.html"] iframe');
+  await proto.locator('#b').click();
+  assert.equal(await proto.locator('#b').textContent(), '눌림');
+  assert.equal(await frame.locator('.pin').count(), 1);
+  await page.locator('[data-id="C.html"].is-live').waitFor();
+
+  await frame.locator('.pin').click();
+  const bubble = frame.locator('.note.is-selected');
+  await bubble.waitFor();
+  assert.match(await bubble.textContent(), /초기화 표시를 스위치로/);
+  await page.locator('[data-id="C.html"].is-live').waitFor();
+
+  // Add a second pin from the viewer's note mode.
+  const added = apiSave(page);
+  await page.click('#viewer-note');
+  const live = await frame.locator('.frame-view').boundingBox();
+  await page.mouse.click(live.x + live.width * 0.7, live.y + live.height * 0.3);
+  await page.fill('#note-input', '한 장씩 보기에서 남긴 메모');
+  await page.getByRole('button', { name: '메모 저장' }).click();
+  await added;
+  assert.equal(await frame.locator('.pin').count(), 2);
+  const second = await pinAt(1);
+  assert.ok(second.visible && Math.abs(second.x - 0.7) < 0.01 && Math.abs(second.y - 0.3) < 0.01);
+
+  // And edit it there.
+  await frame.locator('.pin').nth(1).click();
+  await frame.locator('.note.is-selected').getByRole('button', { name: '수정' }).click();
+  const edited = apiSave(page);
+  await page.fill('#note-input', '고친 메모');
+  await page.getByRole('button', { name: '메모 저장' }).click();
+  await edited;
+  await page.locator('[data-id="C.html"].is-live').waitFor();
+  const notes = (await fetchBoard()).frames[0].notes.map(n => n.text).sort();
+  assert.deepEqual(notes, ['고친 메모', '초기화 표시를 스위치로']);
+});

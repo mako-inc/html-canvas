@@ -29,7 +29,11 @@
   var DISPLAY_MAX_W = 360; // mobile and component preview width
   var DISPLAY_MAX_H = 760;
   var BAR_H = 34;          // card title bar
-  var DESC_H = 66;         // card description block (two clamped lines)
+  var DESC_LINE = 22;      // description line height, canvas units
+  var DESC_PAD = 19;       // description padding (9 + 9) and its top border
+  var DESC_MORE = 26;      // "more" / "less" toggle row of a folded description
+  var DESC_FOLD = 7;       // a description longer than this many lines folds
+  var DESC_PEEK = 4;       // lines a folded description shows
   var MOUNT_MARGIN = 700;  // world units around the viewport that keep iframes alive
   var ZOOM_MIN = 0.12;
   var ZOOM_MAX = 4;
@@ -84,6 +88,31 @@
       h: Math.max(1, Math.round(h * s)),
       nw: w, nh: h, scale: s
     };
+  }
+
+  /*
+   * Rough line count for a description when the page cannot measure text
+   * (tests, or before the DOM exists). The viewer measures the real text.
+   */
+  function estimateDescLines(text, width) {
+    var avail = Math.max(40, width - 24);
+    var px = 20; // the leading mark
+    for (var i = 0; i < text.length; i++) {
+      var c = text.charCodeAt(i);
+      px += c >= 0x1100 && !(c >= 0x2000 && c < 0x2e80) ? 14 : 7.6;
+    }
+    return Math.max(1, Math.ceil(px * 1.06 / avail));
+  }
+
+  /*
+   * A description shows every line. Only a very long one folds to a few lines
+   * and a toggle row; open is true once the reviewer expanded it.
+   */
+  function descBox(lines, open) {
+    if (!lines) return { lines: 0, shown: 0, fold: false, h: 0 };
+    var fold = lines > DESC_FOLD;
+    var shown = fold && !open ? DESC_PEEK : lines;
+    return { lines: lines, shown: shown, fold: fold, h: DESC_PAD + shown * DESC_LINE + (fold ? DESC_MORE : 0) };
   }
 
   /* "01-Search" -> { number: 1, title: "Search" } */
@@ -233,10 +262,14 @@
    * Frames without children keep their own rows. Persisted x/y overrides the
    * slot, wires follow the real boxes.
    */
-  function computeLayout(frames) {
+  function computeLayout(frames, opts) {
+    var measure = opts && opts.descLines || estimateDescLines;
+    var opened = opts && opts.descOpen || null;
     var items = (frames || []).map(function (f, index) {
       var size = displaySize(f.width, f.height);
-      var descH = f.description ? DESC_H : 0;
+      var text = f.description ? String(f.description) : '';
+      var desc = descBox(text ? measure(text, size.w) : 0, !!opened && opened.has(String(f.id)));
+      var descH = desc.h;
       var px = Number.isFinite(Number(f.x)) && f.x !== null && f.x !== '' ? Number(f.x) : null;
       var py = Number.isFinite(Number(f.y)) && f.y !== null && f.y !== '' ? Number(f.y) : null;
       var rawParents = parseParents(f);
@@ -248,6 +281,7 @@
         x: 0, y: 0, px: px, py: py,
         w: size.w, h: size.h, nw: size.nw, nh: size.nh, scale: size.scale,
         barH: BAR_H, descH: descH, cardH: BAR_H + size.h + descH,
+        descLines: desc.lines, descShown: desc.shown, descFold: desc.fold,
         parentId: null, depth: 0, rootId: null, anchorId: null, band: -1
       };
     });
@@ -788,7 +822,7 @@
 
   if (typeof document === 'undefined') {
     global.__CANVAS_INTERNALS__ = {
-      computeLayout: computeLayout, computeWires: computeWires, displaySize: displaySize,
+      computeLayout: computeLayout, descBox: descBox, computeWires: computeWires, displaySize: displaySize,
       splitGroup: splitGroup, fitCamera: fitCamera, bestFit: bestFit, zoomAt: zoomAt,
       placeNote: placeNote, normalizeFrame: normalizeFrame,
       escapeForScript: escapeForScript, serializeStandalone: serializeStandalone,
@@ -797,7 +831,8 @@
       createSaver: createSaver, newNoteId: newNoteId, reviewText: reviewText,
       constants: {
         PAD: PAD, GUTTER: GUTTER, ITEM_GAP: ITEM_GAP, ROW_GAP: ROW_GAP, BAR_H: BAR_H,
-        DESC_H: DESC_H, DISPLAY_MAX_W: DISPLAY_MAX_W, DISPLAY_MAX_H: DISPLAY_MAX_H,
+        DESC_LINE: DESC_LINE, DESC_PAD: DESC_PAD, DESC_MORE: DESC_MORE,
+        DESC_FOLD: DESC_FOLD, DESC_PEEK: DESC_PEEK, DISPLAY_MAX_W: DISPLAY_MAX_W, DISPLAY_MAX_H: DISPLAY_MAX_H,
         ZOOM_MIN: ZOOM_MIN, ZOOM_MAX: ZOOM_MAX, FIT_PADS: FIT_PADS,
         MAX_FILE_BYTES: MAX_FILE_BYTES, MAX_BOARD_BYTES: MAX_BOARD_BYTES
       }
@@ -909,7 +944,9 @@
     unexported: false,
     error: null,
     notesHidden: false,
-    spaceDown: false
+    spaceDown: false,
+    descOpen: new Set(),   // folded descriptions the reviewer expanded
+    viewerDescOpen: null   // the frame whose caption is expanded in the viewer
   };
   var frameEls = new Map();
   var drag = null;
@@ -1098,10 +1135,30 @@
     else if (state.autoFit) fitAll();
   }
 
+  /* Count the lines a description really wraps to at a card width. */
+  var descCache = new Map();
+  var descMeasurer = null;
+  function measureDesc(text, width) {
+    var key = width + '\n' + text;
+    if (descCache.has(key)) return descCache.get(key);
+    if (!descMeasurer) {
+      descMeasurer = el('div', 'frame-desc is-measure');
+      descMeasurer.setAttribute('aria-hidden', 'true');
+      descMeasurer.appendChild(el('p', 'frame-desc-text'));
+      framesEl.appendChild(descMeasurer);
+    }
+    descMeasurer.style.width = width + 'px';
+    descMeasurer.firstChild.textContent = text;
+    var h = descMeasurer.firstChild.offsetHeight;
+    var lines = h > 0 ? Math.max(1, Math.round(h / DESC_LINE)) : estimateDescLines(text, width);
+    if (h > 0) descCache.set(key, lines);
+    return lines;
+  }
+
   function relayout() {
     state.titles = new Map();
     state.board.frames.forEach(function(f) { state.titles.set(f.title, (state.titles.get(f.title) || 0) + 1); });
-    state.layout = computeLayout(state.board.frames);
+    state.layout = computeLayout(state.board.frames, { descLines: measureDesc, descOpen: state.descOpen });
     state.boxes = new Map();
     state.layout.items.forEach(function (it) { state.boxes.set(it.id, it); });
   }
@@ -1207,7 +1264,19 @@
     });
     view.appendChild(ifr);
 
-    var desc = el('p', 'frame-desc');
+    var desc = el('div', 'frame-desc');
+    var descText = el('p', 'frame-desc-text');
+    var descMore = el('button', 'frame-desc-more');
+    descMore.type = 'button';
+    descMore.hidden = true;
+    desc.appendChild(descText);
+    desc.appendChild(descMore);
+    descMore.addEventListener('click', function () {
+      if (state.descOpen.has(f.id)) state.descOpen.delete(f.id);
+      else state.descOpen.add(f.id);
+      relayout();
+      scheduleRender();
+    });
     var pins = el('div', 'pins');
     root.appendChild(bar);
     root.appendChild(view);
@@ -1230,7 +1299,7 @@
 
     return {
       id: f.id, root: root, title: title, badge: badge, btns: btns, noteBtn: noteBtn,
-      view: view, ifr: ifr, desc: desc, pins: pins,
+      view: view, ifr: ifr, desc: desc, descText: descText, descMore: descMore, pins: pins,
       notes: [], mounted: false, srcdoc: null
     };
   }
@@ -1270,12 +1339,21 @@
       setText(rec.btns[key], t('status.' + key));
       rec.btns[key].dataset.tip = t('status.tip.' + key);
     }
-    if (f.description) {
-      if (rec.desc.textContent !== f.description) rec.desc.textContent = f.description;
-      rec.desc.title = f.description;
+    if (f.description && box.descH) {
+      var folded = box.descFold && box.descShown < box.descLines;
+      setText(rec.descText, f.description);
+      rec.desc.style.height = box.descH + 'px';
+      rec.desc.classList.toggle('is-folded', folded);
+      rec.descText.style.webkitLineClamp = folded ? String(box.descShown) : '';
+      rec.descText.style.maxHeight = folded ? box.descShown * DESC_LINE + 'px' : '';
+      rec.descMore.hidden = !box.descFold;
+      setText(rec.descMore, folded ? t('desc.more') : t('desc.less'));
+      rec.descMore.setAttribute('aria-expanded', folded ? 'false' : 'true');
       rec.desc.hidden = false;
     } else {
-      rec.desc.textContent = '';
+      setText(rec.descText, '');
+      rec.desc.style.height = '';
+      rec.descMore.hidden = true;
       rec.desc.hidden = true;
     }
     if (rec.mounted && rec.srcdoc !== f.html) mount(rec, f);
@@ -1389,17 +1467,25 @@
 
   function placeNotes(rec, box) {
     var occupied = [];
+    // One by one, pins and bubbles keep their screen size at any zoom.
+    var k = state.interacting === rec.id ? 1 / state.camera.scale : 1;
+    var scale = k === 1 ? '' : 'scale(' + num(k) + ')';
     rec.notes.forEach(function (item) {
       var px = item.n.x * box.w, py = item.n.y * box.h + box.barH;
       item.pin.style.left = px + 'px';
       item.pin.style.top = py + 'px';
+      item.pin.style.transform = scale;
       if (state.notesHidden) return;
       item.leader.style.left = px + 'px';
       item.leader.style.top = py + 'px';
-      var nw = item.note.offsetWidth, nh = item.note.offsetHeight;
+      item.note.style.transform = scale;
+      item.note.style.transformOrigin = '0 0';
+      var nw = item.note.offsetWidth * k, nh = item.note.offsetHeight * k;
       var pos = placeNote(px, py - box.barH, nw, nh, box.w, box.h);
       pos.top += box.barH + 5;
-      if (box.anchorId && box.y > nh + 50) {
+      if (state.interacting === rec.id) {
+        // One by one, the bubble stays on the prototype, clear of the viewer bar.
+      } else if (box.anchorId && box.y > nh + 50) {
         pos.left = Math.min(16, (box.w - nw) / 2);
         pos.top = -nh - 46;
       } else if (box.x + box.w >= state.layout.maxX - 1 && box.h > 300 &&
@@ -1553,7 +1639,7 @@
   function renderViewer() {
     $('review-tools').hidden = !state.board.frames.length;
     const frame = find(state.interacting);
-    if (!frame) return;
+    if (!frame) { $('viewer-desc').hidden = true; return; }
     const frames = orderedFrames();
     const position = frames.findIndex(f => f.id === frame.id) + 1;
     $('viewer-page').textContent = position + ' / ' + frames.length;
@@ -1564,6 +1650,32 @@
     }
     $('viewer-note').setAttribute('aria-pressed', String(state.placing === frame.id));
     $('viewer-note').textContent = state.placing === frame.id ? t('note.cancel') : t('note.button');
+    renderViewerDesc(frame);
+  }
+
+  // The description stays readable below the prototype while viewing one by one.
+  function renderViewerDesc(frame) {
+    var box = $('viewer-desc'), text = $('viewer-desc-text'), more = $('viewer-desc-more');
+    var desc = frame && frame.description ? String(frame.description) : '';
+    box.hidden = !desc;
+    if (!desc) return;
+    setText(text, desc);
+    box.classList.remove('is-folded', 'is-open');
+    text.style.webkitLineClamp = '';
+    var lines = Math.round(text.offsetHeight / DESC_LINE);
+    var fold = lines > DESC_FOLD;
+    var folded = fold && state.viewerDescOpen !== frame.id;
+    box.classList.toggle('is-folded', folded);
+    box.classList.toggle('is-open', fold && !folded);
+    text.style.webkitLineClamp = folded ? String(DESC_PEEK) : '';
+    more.hidden = !fold;
+    setText(more, folded ? t('desc.more') : t('desc.less'));
+    more.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  }
+
+  function viewerDescSpace() {
+    var box = $('viewer-desc');
+    return box.hidden ? 0 : box.offsetHeight + 12;
   }
 
   function frameCamera(id) {
@@ -1572,12 +1684,13 @@
     var width = box.nw * box.scale, height = box.nh * box.scale;
     var margin = window.innerWidth < 580 ? 10 : 26;
     const top = $('viewer').getBoundingClientRect().bottom + 14;
+    var bottom = window.innerHeight - margin - viewerDescSpace();
     var scale = Math.min((window.innerWidth - 2 * margin) / width,
-      (window.innerHeight - top - margin) / height, Math.max(1.45, 1 / box.scale));
+      Math.max(40, bottom - top) / height, Math.max(1.45, 1 / box.scale));
     setCamera({
       scale: scale,
       x: Math.round(window.innerWidth / 2 - (box.x + box.w / 2) * scale),
-      y: Math.round((window.innerHeight + top - margin) / 2 - (box.y + box.barH + height / 2) * scale)
+      y: Math.round((bottom + top) / 2 - (box.y + box.barH + height / 2) * scale)
     });
   }
 
@@ -1586,6 +1699,7 @@
     if (state.placing) endPlacing();
     var previous = frameEls.get(state.interacting);
     if (previous) previous.root.classList.remove('is-live');
+    if (state.selected) selectNote(null, null);
     var rec = frameEls.get(id), frame = find(id);
     state.interacting = rec && frame ? id : null;
     d.body.classList.toggle('is-viewing', !!state.interacting);
@@ -1596,6 +1710,7 @@
         if (state.autoFit) fitAll(); else setCamera(beforePreview.camera);
         beforePreview = null;
       }
+      if (previous && previous.notes.length) placeNotes(previous, boxOf(previous.id));
       if (previous) previous.view.focus({ preventScroll: true });
       return;
     }
@@ -1605,6 +1720,7 @@
     rec.root.classList.add('is-live');
     renderViewer();
     frameCamera(id);
+    if (rec.notes.length) placeNotes(rec, boxOf(id));
   }
 
   function setCamera(cam) {
@@ -1899,9 +2015,16 @@
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (state.editing) { $('note-input').focus(); return; }
     if (state.interacting) {
+      var liveNote = event.target.closest('.frame.is-live .note');
       if (state.placing && event.target.closest('.frame-view')) {
         event.preventDefault();
         addNoteAt(find(state.interacting), event.clientX, event.clientY);
+      } else if (event.target.closest('.frame.is-live .pin, .frame.is-live .note-tool')) {
+        // Pins and note tools answer their own clicks.
+      } else if (liveNote) {
+        selectNote(state.interacting, liveNote.dataset.noteId);
+      } else if (state.selected) {
+        selectNote(null, null);
       } else setInteracting(null);
       return;
     }
@@ -2124,6 +2247,14 @@
       else if (event.target.dataset.status) rec.btns[event.target.dataset.status].click();
     });
     $('viewer-back').addEventListener('click', function () { setInteracting(null); });
+    $('viewer-desc-more').addEventListener('click', function () {
+      if (!state.interacting) return;
+      state.viewerDescOpen = state.viewerDescOpen === state.interacting ? null : state.interacting;
+      renderViewerDesc(find(state.interacting));
+      frameCamera(state.interacting);
+      var live = frameEls.get(state.interacting);
+      if (live && live.notes.length) placeNotes(live, boxOf(state.interacting));
+    });
     window.addEventListener('message', function(event) {
       if (event.data !== 'html-canvas:exit' || !state.interacting) return;
       var active = frameEls.get(state.interacting);
@@ -2142,7 +2273,12 @@
       d.body.classList.remove('is-panning');
     });
     window.addEventListener('resize', function () {
-      if (state.interacting) frameCamera(state.interacting);
+      if (state.interacting) {
+        renderViewerDesc(find(state.interacting));
+        frameCamera(state.interacting);
+        var live = frameEls.get(state.interacting);
+        if (live && live.notes.length) placeNotes(live, boxOf(state.interacting));
+      }
       else if (state.autoFit) fitAll(); else applyCamera();
     });
 
@@ -2215,7 +2351,16 @@
     });
   }
 
+  function remeasureDescs() {
+    descCache.clear();
+    if (!state.layout || !state.board.frames.length) return;
+    relayout();
+    scheduleRender();
+    if (state.autoFit && !state.interacting) fitAll();
+  }
+
   function boot() {
+    if (d.fonts && d.fonts.ready) d.fonts.ready.then(remeasureDescs, function () {});
     lang = readLang();
     translatePage();
     setNotesHidden(false);
