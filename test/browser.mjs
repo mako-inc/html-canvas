@@ -665,6 +665,71 @@ test('in the hub a board list sits on the left, marks boards with new prototypes
   assert.equal(await page.locator('tr[data-board="nav"] .unread').isVisible(), false);
 });
 
+test('moving between hub boards shows the next board whole: hidden until its frames load, with the list from the first paint', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { mkdir } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-switch-e2e-'));
+  const root = join(dir, 'boards');
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  for (const [name, count] of [['search', 1], ['nav', 3]]) {
+    await mkdir(join(dir, name), { recursive: true });
+    for (let i = 0; i < count; i++) {
+      await writeFile(join(dir, name, 'P' + i + '.html'), '<title>P' + i + '</title><body style="background:#123"><p>' + name + '</p></body>');
+    }
+    await addBoard(root, name, join(dir, name));
+  }
+  hub = await startHub({ root, port: 0, lang: 'ko' });
+  browser = await chromium.launch({ channel: 'chrome' });
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'ko-KR' })).newPage();
+  page.setDefaultTimeout(6000);
+  page.on('pageerror', e => errors.push(e.message));
+  // What the page holds at the moment it is first shown.
+  await page.addInitScript(() => {
+    const loaded = new Set();
+    document.addEventListener('load', e => { if (e.target.tagName === 'IFRAME') loaded.add(e.target); }, true);
+    new MutationObserver(() => {
+      const root = document.documentElement;
+      if (!root || window.__shown || root.classList.contains('is-booting') || !document.getElementById('world')) return;
+      const frames = [...document.querySelectorAll('.frame iframe[srcdoc]')];
+      window.__shown = {
+        items: document.querySelectorAll('.lnb-item').length,
+        current: document.querySelector('.lnb-item[aria-current="page"]')?.dataset.board,
+        frames: frames.length,
+        loaded: frames.filter(f => loaded.has(f)).length,
+        willChange: getComputedStyle(document.getElementById('world')).willChange,
+      };
+    }).observe(document, { subtree: true, attributes: true, attributeFilter: ['class'] });
+  });
+  const asked = [];
+  page.on('request', req => { if (/\/api\/board$/.test(new URL(req.url()).pathname)) asked.push(req.url()); });
+
+  await page.goto(hub.url + '/b/search/');
+  await page.waitForFunction(() => window.__shown);
+  await page.locator('.lnb-item[data-board="nav"]').waitFor();
+  // The hub is slow to list the boards on the next page: the list still shows from its first paint.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/boards', async route => { await held; await route.continue(); });
+  await page.locator('.lnb-item[data-board="nav"]').click();
+  await page.waitForURL(/\/b\/nav\/$/);
+  await page.waitForFunction(() => window.__shown);
+  const shown = await page.evaluate(() => window.__shown);
+  release();
+  assert.deepEqual(shown, { items: 2, current: 'nav', frames: 3, loaded: 3, willChange: 'auto' });
+  // The board came with the page.
+  assert.deepEqual(asked, []);
+  // A view transition holds the board before until this one is shown, then ends.
+  await page.waitForFunction(() => !window.__canvasTransition);
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('is-booting')), false);
+});
+
 test('a browser hands its old seen list to the hub once, and another browser sees the same dots', async t => {
   const { addBoard, startHub } = await import('../lib/hub.mjs');
   const { mkdir, utimes } = await import('node:fs/promises');

@@ -63,6 +63,11 @@ test('the hub lists boards and serves each viewer under /b/<name>/', async t => 
   assert.equal((await fetch(url + '/b/search/app.js')).status, 200);
   const board = await (await fetch(url + '/b/search/api/board')).json();
   assert.deepEqual(board.frames.map(f => f.id), ['A.html', 'B.html']);
+  // The page carries the board, so the viewer draws it without asking api/board first.
+  // Its "<" are escaped: a prototype's </script> never ends the data block.
+  const data = viewer.match(/<script type="application\/json" id="board-data">(.*?)<\/script>/s)?.[1];
+  assert.ok(data && !data.includes('<'));
+  assert.deepEqual(JSON.parse(data), board);
   for (const path of ['/b/search/A.html', '/b/search/.html-canvas/state.json', '/b/nope/', '/b/..%2F/', '/package.json']) {
     assert.equal((await fetch(url + path)).status, 404, path);
   }

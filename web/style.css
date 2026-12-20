@@ -27,6 +27,27 @@
 [hidden] { display: none !important; }
 
 html, body { height: 100%; margin: 0; }
+/*
+ * Nothing shows until the board is laid out and the frames in view have
+ * loaded (reveal in app.js). Meanwhile the browser keeps the page before on
+ * screen, so moving between boards is one cut instead of an empty canvas,
+ * blank cards and a list filling in. The animation shows the page anyway if
+ * the script never gets there.
+ */
+html.is-booting body { visibility: hidden; animation: canvas-reveal 0s 2s forwards; }
+@keyframes canvas-reveal { to { visibility: visible; } }
+/*
+ * Chromium lets go of the page before as soon as the new one paints, even
+ * empty. A view transition from board to board keeps its picture on top
+ * (the new page under it stays transparent) until app.js ends the transition
+ * at reveal; the 2s animation is the cap.
+ */
+@view-transition { navigation: auto; }
+::view-transition-group(root) { animation: none; }
+::view-transition-old(root) { animation: canvas-hold-old 2s; }
+::view-transition-new(root) { animation: canvas-hold-new 2s; }
+@keyframes canvas-hold-old { from, to { opacity: 1; } }
+@keyframes canvas-hold-new { from, to { opacity: 0; } }
 body {
   overflow: hidden;
   font-family: var(--font);
