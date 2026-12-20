@@ -586,6 +586,10 @@ test('in the hub a board list sits on the left, marks boards with new prototypes
     { name: 'search', current: true, unread: false, meta: '방금 · 시안 1' },
     { name: 'nav', current: false, unread: false, meta: '3시간 전 · 시안 1' },
   ]);
+  // The hub now keeps what was seen: this board as opened, the other taken over from the first visit.
+  const seen = await page.evaluate(() => fetch('/api/boards').then(r => r.json()));
+  assert.ok(seen.every(b => typeof b.seenAt === 'string' && b.unread === false));
+  assert.equal(await page.evaluate(() => localStorage.getItem('html-canvas.seen.moved')), '1');
   // The fitted canvas starts right of the list, and the strip moves beside it.
   const list = await page.locator('#lnb').boundingBox();
   assert.deepEqual([list.x, list.width], [14, 240]);
@@ -633,6 +637,60 @@ test('in the hub a board list sits on the left, marks boards with new prototypes
   await page.keyboard.press('Escape');
   await page.goto(hub.url + '/');
   assert.equal(await page.locator('tr[data-board="nav"] .unread').isVisible(), false);
+});
+
+test('a browser hands its old seen list to the hub once, and another browser sees the same dots', async t => {
+  const { addBoard, startHub } = await import('../lib/hub.mjs');
+  const { mkdir, utimes } = await import('node:fs/promises');
+  const dir = await mkdtemp(join(tmpdir(), 'html-canvas-seen-e2e-'));
+  const root = join(dir, 'boards');
+  const errors = [];
+  let hub, browser;
+  t.after(async () => {
+    await browser?.close();
+    await hub?.close();
+    await rm(dir, { recursive: true, force: true });
+    assert.deepEqual(errors, []);
+  });
+  const old = new Date('2026-01-02T03:04:05Z');
+  const newer = new Date('2026-02-02T03:04:05Z');
+  for (const [name, when] of [['seen-old', old], ['changed', newer], ['fresh', newer]]) {
+    await mkdir(join(dir, name), { recursive: true });
+    await writeFile(join(dir, name, 'A.html'), '<title>A</title>');
+    await utimes(join(dir, name, 'A.html'), when, when);
+    await addBoard(root, name, join(dir, name));
+  }
+  hub = await startHub({ root, port: 0, lang: 'en' });
+  browser = await chromium.launch({ channel: 'chrome' });
+  // This browser saw "seen-old" and "changed" before "changed" got a new prototype.
+  const before = JSON.stringify({ boards: { 'seen-old': old.toISOString(), changed: old.toISOString() } });
+  const first = await (await browser.newContext()).newPage();
+  first.on('pageerror', e => errors.push(e.message));
+  await first.addInitScript(value => {
+    try { if (!localStorage.getItem('html-canvas.seen')) localStorage.setItem('html-canvas.seen', value); } catch {}
+  }, before);
+  await first.goto(hub.url + '/');
+  await first.waitForFunction(() => localStorage.getItem('html-canvas.seen.moved') === '1');
+  await first.waitForFunction(() => !document.querySelector('tr[data-board="seen-old"] .unread:not([hidden])'));
+  const list = await (await fetch(hub.url + '/api/boards')).json();
+  assert.deepEqual(list.map(b => [b.name, b.seenAt, b.unread]), [
+    ['changed', old.toISOString(), true],
+    ['fresh', newer.toISOString(), false],
+    ['seen-old', old.toISOString(), false],
+  ]);
+  // A second browser with nothing stored shows the hub's dots and hands nothing over.
+  const second = await (await browser.newContext()).newPage();
+  second.on('pageerror', e => errors.push(e.message));
+  await second.goto(hub.url + '/');
+  await second.waitForFunction(() => localStorage.getItem('html-canvas.seen.moved') === '1');
+  const dots = () => second.locator('tr[data-board]').evaluateAll(rows =>
+    rows.map(r => [r.dataset.board, !r.querySelector('.unread').hidden]));
+  assert.deepEqual(await dots(), [['changed', true], ['fresh', false], ['seen-old', false]]);
+  // Opening the board in one browser clears it for the other.
+  await first.goto(hub.url + '/b/changed/');
+  await first.locator('.lnb-item[aria-current="page"][data-board="changed"]').waitFor();
+  await second.reload();
+  assert.deepEqual(await dots(), [['changed', false], ['fresh', false], ['seen-old', false]]);
 });
 
 async function viewerText(page) {

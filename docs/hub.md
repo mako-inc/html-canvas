@@ -62,6 +62,21 @@ node ~/canvas/app/bin/html-canvas.mjs hub set <이름> --no-item
 node ~/canvas/app/bin/html-canvas.mjs hub list   # 이름, 주소, 폴더, item 번호
 ```
 
+## 안 읽음 표시와 API
+
+보드 목록(LNB)과 허브 첫 화면의 파란 점은 "마지막으로 연 뒤 시안 파일이 추가·수정된 보드"입니다. 오너가 남긴 결정·댓글은 세지 않습니다. 마지막으로 연 시각은 허브가 `~/canvas/boards/.hub-seen.json`(권한 0600, `{"<이름>": ISO}`)에 기록하므로 어느 브라우저든, 메뉴 막대 앱(Usage Meter)처럼 `/api/boards`를 읽는 다른 도구든 같은 상태를 봅니다. 보드 페이지를 열면 뷰어가 `POST /b/<이름>/api/seen`을 호출해 읽음으로 바꿉니다. 예전처럼 브라우저 localStorage에만 있던 기록은, 허브에 기록이 하나도 없을 때 처음 연 브라우저가 한 번만 옮겨 담습니다(그 브라우저가 몰랐던 보드는 예전 첫 방문처럼 읽음으로 칩니다).
+
+| 메서드·경로 | 설명 |
+| --- | --- |
+| `GET /api/boards` | 보드마다 `name`, `title`(`.hub.json`의 `boards.<이름>.title`, 없으면 이름), `path`, `url`(외부 보드 주소, `.hub.json` `url` 기준), `item`, `missing`, `updated`(시안 파일 기준 마지막 수정, ISO), `seenAt`(마지막 열람, ISO 또는 `null`), `unread`(`updated`가 `seenAt`보다 나중이거나 한 번도 안 열었으면 `true`), `modified`(결정·댓글 저장까지 포함한 마지막 수정), `changed`(`updated`와 같음), `frames`·`decisions`·`adopted`·`notes`. 응답 헤더 `ETag`, `X-Boards-Changed`(목록이 마지막으로 바뀐 시각, ISO). |
+| `GET /api/boards` + `If-None-Match: <ETag>` 또는 `?since=<X-Boards-Changed 값>` | 목록이 그대로면 본문 없이 `304`. 1~5분 간격으로 물어봐도 부담이 없습니다. |
+| `POST /b/<이름>/api/seen` (`{}`) | 지금 읽음으로 기록. `{name, seenAt, updated, unread: false}` |
+| `POST /api/seen` (`{"boards": {"<이름>": ISO}}`) | 한 번만 쓰는 옮겨 담기. 허브에 기록이 없는 등록된 보드만 채웁니다. `{seen}` |
+| `GET`·`POST /b/<이름>/api/agent` | 에이전트에게 보내기 상태와 보내기 |
+| `GET`·`POST /api/settings` | 웹훅 설정 여부, 저장·지우기 |
+
+예: `curl -s -H 'If-None-Match: "<ETag>"' -o /dev/null -w '%{http_code}' http://127.0.0.1:8792/api/boards` → 바뀐 게 없으면 `304`.
+
 ## 실행 파일 고정과 상시 실행
 
 LaunchAgent는 작업용 저장소가 아니라 머지된 커밋을 고정한 별도 체크아웃(`~/canvas/app`)을 실행합니다.
@@ -90,5 +105,5 @@ Node 경로가 바뀌었으면 설치 스크립트를 다시 실행합니다. �
 
 - 서버는 `127.0.0.1`에만 바인드합니다. 외부 노출과 인증은 Cloudflare Tunnel과 Access가 맡습니다.
 - `Host`가 `127.0.0.1:<포트>`, `localhost:<포트>`, `--allow-host`로 준 이름일 때만 응답하고, 저장 요청의 `Origin`도 같은 이름이어야 합니다.
-- "에이전트에게 보내기"(`POST /b/<이름>/api/agent`)와 웹훅 설정(`POST /api/settings`)도 같은 검사를 거치고 `Content-Type: application/json`만 받습니다. 웹훅 URL은 `https://`(이 컴퓨터 주소만 `http://`)만 받고, 응답·오류 문구에 URL을 넣지 않습니다.
+- "에이전트에게 보내기"(`POST /b/<이름>/api/agent`), 읽음 기록(`POST /b/<이름>/api/seen`, `POST /api/seen`), 웹훅 설정(`POST /api/settings`)도 같은 검사를 거치고 `Content-Type: application/json`만 받습니다. 웹훅 URL은 `https://`(이 컴퓨터 주소만 `http://`)만 받고, 응답·오류 문구에 URL을 넣지 않습니다.
 - 시안 미리보기는 기존 뷰어와 같은 샌드박스(`sandbox="allow-scripts"`, `srcdoc`)에서 실행됩니다. 원본 HTML·`state.json`은 웹 경로로 열리지 않습니다.

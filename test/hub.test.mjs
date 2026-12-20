@@ -82,7 +82,7 @@ test('decisions and notes saved through the hub land in the linked folder', asyn
   assert.match(stdout, /이 버튼 유지/);
 });
 
-test('changed follows prototype files only, while decisions still move updated', async t => {
+test('updated (= changed) follows prototype files only, while decisions still move modified', async t => {
   const { url, alpha } = await setup(t);
   const old = new Date('2026-01-02T03:04:05Z');
   for (const file of ['A.html', 'B.html']) await utimes(join(alpha, file), old, old);
@@ -98,7 +98,8 @@ test('changed follows prototype files only, while decisions still move updated',
   });
   const decided = await find();
   assert.equal(decided.changed, before.changed, 'a decision or a note is not a new prototype');
-  assert.ok(decided.updated > decided.changed);
+  assert.equal(decided.updated, decided.changed);
+  assert.ok(decided.modified > decided.changed);
   assert.deepEqual([decided.adopted, decided.decisions], [1, 1]);
   await writeFile(join(alpha, 'C.html'), '<title>C</title>');
   await utimes(join(alpha, 'C.html'), old, old);
@@ -121,7 +122,8 @@ test('only the hub adds the board list; a standalone viewer and an export do not
   }
   const page = await (await fetch(url + '/')).text();
   assert.match(page, /<script src="\/hub\/lnb.js" defer>/);
-  assert.match(page, /<tr data-board="search" data-changed="[^"]+"><td><span class="unread" title="New prototypes" hidden>/);
+  // Never opened yet, so the hub marks it new.
+  assert.match(page, /<tr data-board="search" data-changed="[^"]+"><td><span class="unread" title="New prototypes"><\/span>/);
   const exported = await (await fetch(url + '/b/search/api/export')).text();
   assert.doesNotMatch(exported, /hub\/lnb\./);
   const alone = await startServer({ root: alpha, port: 0 });
@@ -218,4 +220,102 @@ test('the hub page follows ?lang=, then --lang, then the browser language', asyn
 test('hub --lang is accepted by the CLI and rejected when unsupported', async () => {
   assert.match((await run(['--help'])).stdout, /hub \[boards-root\].*--lang/);
   await assert.rejects(run(['hub', '--lang', 'fr', '--port', '0']), /--lang ko\|en\|zh-CN/);
+});
+
+const post = (url, body, headers = {}) => fetch(url, {
+  method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body),
+});
+
+test('/api/boards carries updated, seenAt, unread, url, title and item, and opening a board marks it read', async t => {
+  const { url, root, alpha } = await setup(t);
+  await writeFile(join(root, '.hub.json'), JSON.stringify({
+    url: 'https://canvas.example.com/', boards: { search: { item: 7, title: '검색 시안' } },
+  }));
+  const old = new Date('2026-01-02T03:04:05Z');
+  for (const file of ['A.html', 'B.html']) await utimes(join(alpha, file), old, old);
+  const find = async () => (await (await fetch(url + '/api/boards')).json()).find(b => b.name === 'search');
+  const first = await find();
+  assert.deepEqual([first.title, first.item, first.url, first.path], ['검색 시안', 7, 'https://canvas.example.com/b/search/', '/b/search/']);
+  assert.equal(first.updated, old.toISOString());
+  assert.equal(first.seenAt, null);
+  assert.equal(first.unread, true, 'a board never opened is unread');
+  const nav = (await (await fetch(url + '/api/boards')).json()).find(b => b.name === 'nav');
+  assert.deepEqual([nav.title, nav.item, nav.url], ['nav', null, 'https://canvas.example.com/b/nav/']);
+
+  const seen = await post(url + '/b/search/api/seen', {});
+  assert.equal(seen.status, 200);
+  const marked = await seen.json();
+  assert.equal(marked.unread, false);
+  assert.ok(marked.seenAt >= first.updated);
+  const after = await find();
+  assert.equal(after.seenAt, marked.seenAt);
+  assert.equal(after.unread, false);
+  const file = join(root, '.hub-seen.json');
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { search: marked.seenAt });
+  assert.equal((await lstat(file)).mode & 0o777, 0o600);
+
+  // The owner's own decision is not new; a changed prototype is.
+  const board = await (await fetch(url + '/b/search/api/board')).json();
+  await post(url + '/b/search/api/update', { revision: board.revision, changes: [{ id: 'A.html', status: 'adopt' }] }, { origin: url });
+  assert.equal((await find()).unread, false);
+  const later = new Date(Math.ceil(Date.parse(marked.seenAt) / 1000) * 1000 + 60000);
+  await utimes(join(alpha, 'B.html'), later, later);
+  const changed = await find();
+  assert.deepEqual([changed.updated, changed.unread], [later.toISOString(), true]);
+  // A file stamped ahead of the clock is still read once the board is opened.
+  const again = await (await post(url + '/b/search/api/seen', {})).json();
+  assert.equal(again.seenAt, later.toISOString());
+  assert.equal((await find()).unread, false);
+});
+
+test('seen is checked like any other write and needs JSON', async t => {
+  const { url } = await setup(t, { allowHosts: ['canvas.example.com'] });
+  assert.equal((await post(url + '/b/search/api/seen', {}, { origin: 'https://evil.example.org' })).status, 403);
+  assert.equal((await post(url + '/api/seen', { boards: {} }, { origin: 'https://evil.example.org' })).status, 403);
+  assert.equal((await fetch(url + '/b/search/api/seen', { method: 'POST', body: '{}' })).status, 415);
+  assert.equal((await fetch(url + '/b/search/api/seen')).status, 405);
+  assert.equal((await post(url + '/b/nope/api/seen', {})).status, 404);
+  assert.equal((await post(url + '/api/seen', { boards: [] })).status, 400);
+  assert.equal((await post(url + '/b/search/api/seen', {}, { origin: 'https://canvas.example.com' })).status, 200);
+});
+
+test('a browser hands its old seen list over once; the hub keeps times it already has', async t => {
+  const { url, root } = await setup(t);
+  const res = await post(url + '/api/seen', { boards: { search: '2026-03-01T00:00:00.000Z', ghost: '2026-03-01T00:00:00Z', nav: 'soon' } });
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { seen: { search: '2026-03-01T00:00:00.000Z' } });
+  const again = await (await post(url + '/api/seen', { boards: { search: '2026-05-01T00:00:00Z', nav: '2026-05-01T00:00:00Z' } })).json();
+  assert.deepEqual(again.seen, { nav: '2026-05-01T00:00:00.000Z', search: '2026-03-01T00:00:00.000Z' });
+  await removeBoard(root, 'nav');
+  assert.deepEqual(JSON.parse(await readFile(join(root, '.hub-seen.json'), 'utf8')), { search: '2026-03-01T00:00:00.000Z' });
+});
+
+test('/api/boards answers 304 while nothing changed, by ETag or by since', async t => {
+  const { url, alpha } = await setup(t);
+  const first = await fetch(url + '/api/boards');
+  const tag = first.headers.get('etag');
+  const changedAt = first.headers.get('x-boards-changed');
+  assert.match(tag, /^"[\w-]+"$/);
+  assert.ok(Number.isFinite(Date.parse(changedAt)));
+  await first.json();
+  const same = await fetch(url + '/api/boards', { headers: { 'If-None-Match': tag } });
+  assert.equal(same.status, 304);
+  assert.equal(same.headers.get('etag'), tag);
+  assert.equal((await fetch(url + '/api/boards?since=' + encodeURIComponent(changedAt))).status, 304);
+  assert.equal((await fetch(url + '/api/boards?since=2000-01-01T00:00:00Z')).status, 200);
+  assert.equal((await fetch(url + '/api/boards?since=nonsense')).status, 200);
+
+  await post(url + '/b/search/api/seen', {});
+  const seen = await fetch(url + '/api/boards', { headers: { 'If-None-Match': tag } });
+  assert.equal(seen.status, 200, 'a new seen time is a change');
+  const tag2 = seen.headers.get('etag');
+  assert.notEqual(tag2, tag);
+  assert.ok(seen.headers.get('x-boards-changed') >= changedAt);
+  await seen.json();
+
+  await writeFile(join(alpha, 'C.html'), '<p>c</p>');
+  const added = await fetch(url + '/api/boards?since=' + encodeURIComponent(seen.headers.get('x-boards-changed')));
+  assert.equal(added.status, 200, 'a new prototype is a change');
+  assert.ok((await added.json()).find(b => b.name === 'search').unread);
+  assert.equal((await fetch(url + '/api/boards', { headers: { 'If-None-Match': added.headers.get('etag') } })).status, 304);
 });

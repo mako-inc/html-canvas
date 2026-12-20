@@ -131,10 +131,21 @@ html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 - The boards root defaults to `~/canvas/boards` (or `--root`, `$HTML_CANVAS_HUB_ROOT`). Each entry is a symbolic link to a real board folder. A link whose folder is gone shows as missing; the hub keeps running.
 - The first page lists every board with its last change and its prototype, decision and comment counts.
 - The hub binds to `127.0.0.1` only. Put a tunnel with access control (for example Cloudflare Tunnel with Access) in front of it and pass its host name with `--allow-host` so requests carrying that `Host` and `Origin` are accepted. Previews stay in the same sandbox as the local viewer.
-- Inside a board, a list of every board sits on the left, most recently changed first. A blue dot marks a board whose prototype files were added or changed since this browser last opened it; decisions and comments do not count. The hub's list page shows the same dot. `[` or Cmd/Ctrl+\\ collapses the list to a narrow strip, and the browser remembers it. A standalone board and an exported review have no list.
+- Inside a board, a list of every board sits on the left, most recently changed first. A blue dot marks a board whose prototype files were added or changed since you last opened it; decisions and comments do not count. The hub keeps when each board was last opened in `<root>/.hub-seen.json` (mode 0600), so every browser and any other client of `/api/boards` agree. The first browser to reach a hub with no such record hands its old per-browser list over once. The hub's list page shows the same dot. `[` or Cmd/Ctrl+\\ collapses the list to a narrow strip, and the browser remembers it. A standalone board and an exported review have no list.
 - The list page and the viewers follow each browser's language, like a single board. `html-canvas hub --lang ko` sets the default for both and the language of every `feedback.md`. `?lang=` on the list page overrides it for one visit.
 - **Send to agent.** On the hub, the viewer shows a "Send to agent" button in both the board view and the one-by-one bar. It is enabled once there are decisions or comments that were not sent yet, and shows how many. A press makes the hub `POST` JSON to an agent webhook (for example an Orca automation): `{board, url, item, new_feedback, feedback, sent_at}`, where `new_feedback` lists what changed since the last send and `feedback` is the full `feedback.md`. The webhook URL is a secret: paste it under ⚙ Settings on the hub's first page. It is stored in `<root>/.hub-secrets.json` (mode 0600) and the page only shows that it is set and its last four characters. Requests time out after 10 seconds, a board can send once every 10 seconds, and the button shows "Sent" or the error with a retry. `--item N` is kept in `<root>/.hub.json`; what was last sent is in `<root>/.hub-sent.json`.
 - `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
+
+The hub's JSON API (same `Host`/`Origin` checks as the viewer; requests with a body need `Content-Type: application/json`):
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /api/boards` | Every board: `name`, `title` (`"title"` in `.hub.json`, else the name), `path`, `url` (public board address), `item`, `missing`, `updated` (last prototype file change, ISO), `seenAt` (last opened, ISO or `null`), `unread` (`updated` is later than `seenAt`, or never opened), `modified` (also counts decisions and notes), `changed` (same as `updated`), and `frames`, `decisions`, `adopted`, `notes`. Sends `ETag` and `X-Boards-Changed` (ISO). |
+| `GET /api/boards` + `If-None-Match: <ETag>` or `?since=<X-Boards-Changed>` | `304` with no body when nothing in the list changed, so polling every minute is cheap. |
+| `POST /b/<name>/api/seen` `{}` | Marks the board read now (the viewer calls it on open). Returns `{name, seenAt, updated, unread: false}`. |
+| `POST /api/seen` `{"boards": {"<name>": ISO}}` | One-time import: sets `seenAt` only for registered boards the hub has none for. Returns `{seen}`. |
+| `GET /b/<name>/api/agent`, `POST /b/<name>/api/agent` | Send to agent status and send, see above. |
+| `GET`, `POST /api/settings` | Whether the webhook is set; save or clear it. |
 
 To keep the hub running on macOS, check out a fixed commit somewhere other than your working copy and install a LaunchAgent from it. See [docs/hub.md](docs/hub.md) for updating it.
 
