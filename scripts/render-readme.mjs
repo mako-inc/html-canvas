@@ -20,7 +20,7 @@ let browser;
 const output = join(project, 'docs');
 
 async function open(file, width, height, query = '') {
-  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, offline: true });
+  const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, offline: true, locale: 'zh-CN' });
   page.setDefaultTimeout(8000);
   await page.goto(pathToFileURL(file).href + query);
   return page;

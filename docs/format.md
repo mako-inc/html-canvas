@@ -9,7 +9,7 @@ A board is a directory of self-contained HTML prototypes. The CLI is the recomme
 | `screen.html` or `screen.htm` | One UTF-8 prototype. Use a new name for each version. |
 | `01-Search/B.html` | A version under the Search heading. Numeric prefixes control group order. |
 | `.html-canvas/state.json` | Versioned review metadata. The server owns this file. |
-| `.html-canvas/feedback.md` | A generated Markdown view for humans and agents. |
+| `.html-canvas/feedback.md` | A generated Markdown view for humans and agents, in the server's `--lang` or `LANG`. |
 | Exported `review.html` | Portable copy of the board, source and decisions. Generated exports do not reappear as frames. |
 
 Paths are relative to the board directory and use `/`. Dot files, dot directories, symlinks and generated or dependency folders (`node_modules`, `dist`, `build`, `out`, `target`, `vendor`, `coverage`, `__pycache__`) are ignored. Keep each file under 8 MiB and all prototypes together under 64 MiB. A browser import accepts up to 256 new files in one batch. Existing names are never overwritten.
@@ -39,7 +39,7 @@ Start `html-canvas ./prototypes --reuse --no-open` to reuse an existing server f
 
 Under `html-canvas hub`, every route above lives below `/b/<name>/` (for example `/b/search/api/board`), and `GET /api/boards` lists the boards with `name`, `path`, `missing`, `updated`, `frames`, `decisions` and `notes`.
 
-Send only changed fields. Send both `x` and `y` together, or set both to `null` to restore automatic layout. A supplied `notes` array replaces the entire array for that frame. Re-read the board on HTTP 409 and resolve conflicts before retrying. Other errors include a human-readable `error` in the response body.
+Send only changed fields. Send both `x` and `y` together, or set both to `null` to restore automatic layout. A supplied `notes` array replaces the entire array for that frame. Re-read the board on HTTP 409 and resolve conflicts before retrying. Other errors include a human-readable `error` in the response body. Errors from review data also carry a stable `code`, such as `error.stale`, and optional `params`, which the viewer translates.
 
 ```json
 {
@@ -54,4 +54,4 @@ Send only changed fields. Send both `x` and `y` together, or set both to `null` 
 }
 ```
 
-To read a returned snapshot, run `html-canvas feedback review.html`. This extracts the embedded JSON without executing the prototypes. Opening a snapshot in a browser is different, as its preview scripts can run.
+To read a returned snapshot, run `html-canvas feedback review.html`. This extracts the embedded JSON without executing the prototypes. Every Markdown heading has the form ``## <label> [adopt|reject|keep] · `path` `` and every note `- (x%, y%) text`. Only the label and the explanatory lines change with `--lang ko|en|zh-CN`. Opening a snapshot in a browser is different, as its preview scripts can run.

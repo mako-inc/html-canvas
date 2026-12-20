@@ -42,6 +42,12 @@
   var MAX_BOARD_BYTES = 64 * 1024 * 1024;
   var STATUSES = ['adopt', 'reject', 'keep'];
 
+  /* Strings live in i18n.js. Decision keys and file paths are never translated. */
+  var I18N = global.__CANVAS_I18N__ || null;
+  var LANG_KEY = 'html-canvas.lang';
+  var lang = 'en';
+  function t(key, params) { return I18N ? I18N.t(lang, key, params) : key; }
+
   function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
   function num(v) { return Math.round(v * 100) / 100; }
   function compareText(a, b) {
@@ -765,14 +771,14 @@
   }
 
   // A pasteable review should identify the files, never include their code.
-  function reviewText(board) {
-    const labels = { adopt: '采纳', reject: '弃用', keep: '保留' };
-    const lines = [board.name + ' · 评审反馈'];
+  function reviewText(board, language) {
+    const say = (key, params) => I18N ? I18N.t(language || lang, key, params) : key;
+    const lines = [say('feedback.title', { name: board.name || say('board.untitled') })];
     for (const frame of board.frames) {
-      lines.push(labels[frame.status] + ' · ' + frame.id);
+      lines.push(say('status.' + frame.status) + ' · ' + frame.id);
       for (const note of frame.notes) {
         const x = Math.round(note.x * 100), y = Math.round(note.y * 100);
-        lines.push('  - 从左 ' + x + '%，从上 ' + y + '%　' + note.text.replace(/\r?\n/g, '\n    '));
+        lines.push('  - ' + say('feedback.note', { x: x, y: y, text: note.text.replace(/\r?\n/g, '\n    ') }));
       }
     }
     return lines.join('\n');
@@ -816,10 +822,81 @@
     return node;
   }
 
+  function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
+
+  /* -------------------------------- language -------------------------------- */
+
+  // ?lang= wins for one visit, then a choice from the menu, then --lang, then the browser.
+  function readLang() {
+    if (!I18N) return 'en';
+    var meta = d.querySelector('meta[name="canvas-lang"]');
+    var stored = null, query = null;
+    try { stored = I18N.normalize(global.localStorage.getItem(LANG_KEY)); } catch (e) { /* storage blocked */ }
+    try { query = I18N.normalize(new URLSearchParams(global.location.search).get('lang')); } catch (e) { /* no URL */ }
+    var browser = navigator.languages && navigator.languages.length ? Array.from(navigator.languages) : [navigator.language];
+    return query || stored || (meta && I18N.normalize(meta.getAttribute('content'))) || I18N.pick(browser);
+  }
+
+  // "**bold**" in a string becomes <b>. Text is never parsed as HTML.
+  function richText(node, text) {
+    node.textContent = '';
+    String(text).split(/\*\*(.+?)\*\*/).forEach(function (part, i) {
+      if (part) node.appendChild(i % 2 ? el('b', null, part) : d.createTextNode(part));
+    });
+  }
+
+  function translatePage() {
+    d.documentElement.lang = lang;
+    d.querySelectorAll('[data-i18n]').forEach(function (node) { setText(node, t(node.dataset.i18n)); });
+    d.querySelectorAll('[data-i18n-rich]').forEach(function (node) { richText(node, t(node.dataset.i18nRich)); });
+    d.querySelectorAll('[data-i18n-attr]').forEach(function (node) {
+      node.dataset.i18nAttr.split(';').forEach(function (pair) {
+        var at = pair.indexOf(':');
+        node.setAttribute(pair.slice(0, at), t(pair.slice(at + 1)));
+      });
+    });
+    renderLangMenu();
+  }
+
+  function renderLangMenu() {
+    var menu = $('lang-menu');
+    if (!menu || !I18N) return;
+    menu.textContent = '';
+    I18N.languages.forEach(function (code) {
+      var item = el('button', 'lang-item', I18N.names[code]);
+      item.type = 'button';
+      item.lang = code;
+      item.dataset.lang = code;
+      item.setAttribute('role', 'menuitemradio');
+      item.setAttribute('aria-checked', code === lang ? 'true' : 'false');
+      menu.appendChild(item);
+    });
+  }
+
+  function setLang(next, remember) {
+    var code = I18N && I18N.normalize(next);
+    if (!code) return;
+    lang = code;
+    if (remember) {
+      try { global.localStorage.setItem(LANG_KEY, code); } catch (e) { /* storage blocked */ }
+    }
+    translatePage();
+    setNotesHidden(state.notesHidden);
+    if (state.layout) render();
+  }
+
+  function togglePopover(id) {
+    ['help', 'lang-menu'].forEach(function (other) {
+      var open = other === id && $(other).hidden;
+      $(other).hidden = !open;
+      $(other === 'help' ? 'tool-help' : 'tool-lang').setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+  }
+
   var STANDALONE = typeof global.__CANVAS__ === 'object' && global.__CANVAS__ !== null &&
     Array.isArray(global.__CANVAS__.frames);
   var state = {
-    board: { name: '画布', revision: '', frames: [] },
+    board: { name: '', revision: '', frames: [] },
     boxes: new Map(),
     layout: null,
     camera: { x: 0, y: 0, scale: 1 },
@@ -860,9 +937,10 @@
     return res.text().then(function (text) {
       try {
         var j = JSON.parse(text);
+        if (j && j.code && I18N && I18N.messages.en[j.code]) return t(j.code, j.params || {});
         if (j && j.error) return String(j.error);
       } catch (e) { /* not JSON */ }
-      return '请求失败（' + res.status + '）';
+      return t('error.request', { status: res.status });
     });
   }
   function apiBoard(fresh) {
@@ -908,9 +986,9 @@
       const dialog = $('conflict');
       const removed = Array.from(saver.dirty.keys()).some(id => !latest.frames.some(f => f.id === id));
       $('conflict-text').textContent = removed
-        ? '有方案已移出目录，无法保存本次修改。请重新加载最新画布。'
-        : '你编辑时，原型或评审结果发生了变化。保留本次修改会覆盖同一处的最新内容。';
-      $('conflict-local').textContent = '保留本次修改';
+        ? t('conflict.removed')
+        : t('conflict.changed');
+      $('conflict-local').textContent = t('conflict.local');
       $('conflict-local').hidden = removed;
       $('conflict-local').onclick = function () {
         dialog.close();
@@ -921,7 +999,7 @@
     },
     onError: function (err) {
       setConn('offline');
-      showBanner('保存未成功：' + (err && err.message ? err.message : '网络错误'), '重试', function () {
+      showBanner(t('save.failed', { message: err && err.message ? err.message : t('error.network') }), t('save.retry'), function () {
         hideBanner();
         saver.flush();
       });
@@ -1001,7 +1079,7 @@
       frames.push(f);
     });
     state.board = {
-      name: String(board.name == null || board.name === '' ? '画布' : board.name),
+      name: board.name == null ? '' : String(board.name),
       revision: board.revision == null ? '' : String(board.revision),
       frames: frames
     };
@@ -1044,7 +1122,7 @@
 
   function render() {
     if (!state.layout) return;
-    d.title = (state.board.name || '画布') + ' · HTML 画布';
+    d.title = t('app.docTitle', { name: state.board.name || t('board.untitled') });
     renderStrip();
     renderMode();
     renderHeads();
@@ -1057,15 +1135,15 @@
   }
 
   function renderStrip() {
-    $('strip-name').textContent = state.board.name || '画布';
+    $('strip-name').textContent = state.board.name || t('board.untitled');
     var counts = { adopt: 0, reject: 0, keep: 0 };
     state.board.frames.forEach(function (f) { counts[f.status] = (counts[f.status] || 0) + 1; });
     var host = $('strip-counts');
     host.textContent = '';
-    [['adopt', '采纳'], ['reject', '弃用'], ['keep', '保留']].forEach(function (pair) {
-      var wrap = el('span', 'count count-' + pair[0]);
+    STATUSES.forEach(function (status) {
+      var wrap = el('span', 'count count-' + status);
       wrap.appendChild(el('i', 'dot'));
-      wrap.appendChild(el('span', null, pair[1] + ' ' + counts[pair[0]]));
+      wrap.appendChild(el('span', null, t('status.' + status) + ' ' + counts[status]));
       host.appendChild(wrap);
     });
   }
@@ -1073,10 +1151,10 @@
   function renderMode() {
     var chip = $('strip-mode');
     var text = '';
-    if (STANDALONE) text = state.unexported ? '保存副本 ↓' : '离线';
+    if (STANDALONE) text = state.unexported ? t('mode.save') : t('mode.offline');
     chip.disabled = !state.unexported;
-    chip.title = STANDALONE ? '离线编辑后，请导出新文件保存修改' : '';
-    if (!STANDALONE && state.conn === 'offline') text = '连接中断 · 重试中';
+    chip.title = STANDALONE ? t('mode.offlineTip') : '';
+    if (!STANDALONE && state.conn === 'offline') text = t('mode.disconnected');
     chip.textContent = text;
     chip.hidden = text === '';
   }
@@ -1087,7 +1165,7 @@
       var node = el('div', 'head');
       node.style.left = h.x + 'px';
       node.style.top = h.y + 'px';
-      node.title = '聚焦此分组';
+      node.title = t('group.focus');
       node.appendChild(el('span', 'head-num', String(h.number)));
       node.appendChild(el('span', 'head-title', h.title));
       node.addEventListener('click', function () { focusBand(h.band); });
@@ -1100,21 +1178,19 @@
     root.dataset.id = f.id;
     var bar = el('header', 'frame-bar');
     var title = el('span', 'frame-title');
-    var badge = el('span', 'frame-badge', '基准');
+    var badge = el('span', 'frame-badge');
     badge.hidden = true;
     var actions = el('div', 'frame-actions');
     var btns = {};
-    [['adopt', '采纳', '采纳此版本'], ['reject', '弃用', '弃用此版本'], ['keep', '保留', '暂不决定']].forEach(function (spec) {
-      var b = el('button', 'chip chip-' + spec[0], spec[1]);
+    STATUSES.forEach(function (status) {
+      var b = el('button', 'chip chip-' + status);
       b.type = 'button';
-      b.dataset.tip = spec[2];
-      b.dataset.status = spec[0];
-      btns[spec[0]] = b;
+      b.dataset.status = status;
+      btns[status] = b;
       actions.appendChild(b);
     });
-    var noteBtn = el('button', 'chip chip-note', '批注');
+    var noteBtn = el('button', 'chip chip-note');
     noteBtn.type = 'button';
-    noteBtn.dataset.tip = '添加批注';
     actions.appendChild(noteBtn);
     bar.appendChild(title);
     bar.appendChild(badge);
@@ -1126,7 +1202,6 @@
     ifr.setAttribute('referrerpolicy', 'no-referrer');
     view.tabIndex = 0;
     view.setAttribute('role', 'button');
-    view.setAttribute('aria-label', '进入原型 ' + f.title);
     view.addEventListener('keydown', function(event) {
       if (event.key === 'Enter') setInteracting(f.id);
     });
@@ -1179,7 +1254,11 @@
     var name = state.titles.get(f.title) > 1 ? f.id.replace(/\.html?$/i, '') : f.title;
     if (rec.title.textContent !== name) rec.title.textContent = name;
     rec.title.title = f.id;
-    rec.ifr.setAttribute('title', '预览：' + f.title);
+    rec.ifr.setAttribute('title', t('frame.preview', { title: f.title }));
+    rec.view.setAttribute('aria-label', t('frame.open', { title: f.title }));
+    setText(rec.badge, t('frame.base'));
+    setText(rec.noteBtn, t('note.button'));
+    rec.noteBtn.dataset.tip = t('note.add');
     rec.badge.hidden = !box.anchorId;
     rec.root.classList.toggle('is-anchor', !!box.anchorId);
     rec.root.classList.toggle('is-adopt', f.status === 'adopt');
@@ -1188,6 +1267,8 @@
     rec.root.classList.toggle('is-placing', state.placing === f.id);
     for (var key in rec.btns) {
       rec.btns[key].setAttribute('aria-pressed', f.status === key ? 'true' : 'false');
+      setText(rec.btns[key], t('status.' + key));
+      rec.btns[key].dataset.tip = t('status.tip.' + key);
     }
     if (f.description) {
       if (rec.desc.textContent !== f.description) rec.desc.textContent = f.description;
@@ -1274,15 +1355,15 @@
     f.notes.forEach(function (n) {
       var pin = el('button', 'pin');
       pin.type = 'button';
-      pin.setAttribute('aria-label', '批注');
-      pin.dataset.tip = '批注';
+      pin.setAttribute('aria-label', t('note.button'));
+      pin.dataset.tip = t('note.button');
       var leader = el('i', 'note-leader');
       var note = el('div', 'note');
       var text = el('p', 'note-text', n.text);
       var tools = el('div', 'note-tools');
-      var edit = el('button', 'note-tool', '编辑');
+      var edit = el('button', 'note-tool', t('note.edit'));
       edit.type = 'button';
-      var del = el('button', 'note-tool', '删除');
+      var del = el('button', 'note-tool', t('note.delete'));
       del.type = 'button';
       tools.appendChild(edit);
       tools.appendChild(del);
@@ -1352,10 +1433,10 @@
     d.body.classList.toggle('is-notes-hidden', state.notesHidden);
     var btn = $('tool-notes');
     if (btn) {
-      var label = state.notesHidden ? '显示批注' : '隐藏批注';
+      var label = state.notesHidden ? t('notes.show') : t('notes.hide');
       btn.setAttribute('aria-pressed', state.notesHidden ? 'true' : 'false');
       btn.setAttribute('aria-label', label);
-      btn.dataset.tip = label + '（N）';
+      btn.dataset.tip = t('tool.notesTip', { label: label });
     }
     if (!state.notesHidden) {
       frameEls.forEach(function (rec, id) {
@@ -1423,14 +1504,14 @@
 
   function beginPlacing(frameId) {
     if (state.placing === frameId) { endPlacing(); return; }
-    if (find(frameId)?.notes.length >= 100) { toast('每个方案最多添加 100 条批注'); return; }
+    if (find(frameId)?.notes.length >= 100) { toast(t('note.limit')); return; }
     if (state.notesHidden) setNotesHidden(false);
     state.placing = frameId;
     selectNote(null, null);
     renderViewer();
     frameEls.forEach(function (rec, id) { rec.root.classList.toggle('is-placing', id === frameId); });
     d.body.classList.add('is-placing');
-    toast('在预览里点一下要批注的位置，按 Esc 取消');
+    toast(t('note.place'));
   }
 
   function endPlacing() {
@@ -1482,7 +1563,7 @@
       button.setAttribute('aria-pressed', String(frame.status === button.dataset.status));
     }
     $('viewer-note').setAttribute('aria-pressed', String(state.placing === frame.id));
-    $('viewer-note').textContent = state.placing === frame.id ? '取消' : '批注';
+    $('viewer-note').textContent = state.placing === frame.id ? t('note.cancel') : t('note.button');
   }
 
   function frameCamera(id) {
@@ -1593,7 +1674,7 @@
     relayout();
     scheduleRender();
     fitAll();
-    toast('已恢复自动布局');
+    toast(t('layout.restored'));
   }
 
   /* -------------------------------- minimap --------------------------------- */
@@ -1655,16 +1736,14 @@
     var title = $('empty-title'), text = $('empty-text');
     var retry = $('empty-retry'), importBtn = $('empty-import');
     if (state.error) {
-      title.textContent = '无法读取画布';
+      title.textContent = t('empty.errorTitle');
       text.textContent = state.error;
       retry.hidden = false;
       importBtn.hidden = true;
       box.hidden = false;
     } else if (!state.board.frames.length) {
-      title.textContent = '把 HTML 原型拖到这里';
-      text.textContent = STANDALONE
-        ? '可以一次导入多个版本。评审后，复制反馈给 AI，或导出整张画布。'
-        : '也可以让 AI 把 HTML 写进这个目录，画布会自动更新。';
+      title.textContent = t('empty.title');
+      text.textContent = STANDALONE ? t('empty.standalone') : t('empty.served');
       retry.hidden = true;
       importBtn.hidden = false;
       box.hidden = false;
@@ -1705,11 +1784,11 @@
 
   function importFiles(list) {
     return readFiles(list).then(async function (files) {
-      if (!files.length) { toast('没有可导入的 .html 文件'); return; }
+      if (!files.length) { toast(t('import.none')); return; }
       var usable = files.filter(function (f) {
         return f.html.slice(0, 100).indexOf('html-canvas:standalone') < 0;
       });
-      if (usable.length !== files.length) toast('已跳过导出的快照文件');
+      if (usable.length !== files.length) toast(t('import.snapshots'));
       if (!usable.length) return;
       if (STANDALONE) { importLocal(usable); return; }
       if (!await saver.flush()) return;
@@ -1717,11 +1796,11 @@
         applyBoard(board);
         fitAll();
         setConn('online');
-        toast('已导入 ' + usable.length + ' 个文件');
+        toast(t('import.done', { count: usable.length }));
       }).catch(function (err) {
-        toast('导入失败：' + (err && err.message ? err.message : '未知错误'));
+        toast(t('import.failed', { message: err && err.message ? err.message : t('error.unknown') }));
       });
-    }).catch(function () { toast('读取文件失败'); });
+    }).catch(function () { toast(t('import.readFailed')); });
   }
 
   function importLocal(files) {
@@ -1753,11 +1832,11 @@
       fitAll();
     }
     var notes = [];
-    if (added) notes.push('已导入 ' + added + ' 个文件');
-    if (skipped) notes.push('跳过 ' + skipped + ' 个同名文件');
-    if (oversized) notes.push(oversized + ' 个超过 8 MiB 单文件上限');
-    if (overBoard) notes.push(overBoard + ' 个超出 64 MiB 画布总上限');
-    toast(notes.length ? notes.join('，') : '没有可导入的文件');
+    if (added) notes.push(t('import.done', { count: added }));
+    if (skipped) notes.push(t('import.duplicates', { count: skipped }));
+    if (oversized) notes.push(t('import.fileLimit', { count: oversized }));
+    if (overBoard) notes.push(t('import.boardLimit', { count: overBoard }));
+    toast(notes.length ? notes.join(t('import.separator')) : t('import.nothing'));
   }
 
   function safeFileName(name) {
@@ -1770,7 +1849,7 @@
     const text = reviewText(state.board);
     try {
       await navigator.clipboard.writeText(text);
-      toast('反馈已复制，可以粘贴给 AI');
+      toast(t('review.copied'));
     } catch {
       const field = $('feedback-text');
       field.value = text;
@@ -1795,7 +1874,7 @@
 
   function downloadSnapshot() {
     var html = serializeStandalone(global.__CANVAS_TEMPLATE__, state.board);
-    if (!html) { toast('这个页面没有快照模板，无法导出'); return; }
+    if (!html) { toast(t('export.noTemplate')); return; }
     var blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     var url = URL.createObjectURL(blob);
     var a = el('a');
@@ -1807,7 +1886,7 @@
     setTimeout(function () { URL.revokeObjectURL(url); }, 5000);
     state.unexported = false;
     renderMode();
-    toast('已请求下载，请保留导出的文件');
+    toast(t('export.requested'));
   }
 
   /* -------------------------------- pointers -------------------------------- */
@@ -2007,7 +2086,7 @@
     if (event.key === 'f' || event.key === '0') fitAll();
     else if (event.key === 'n' || event.key === 'N') {
       setNotesHidden(!state.notesHidden);
-      toast(state.notesHidden ? '已隐藏批注（按 N 恢复）' : '已显示批注');
+      toast(state.notesHidden ? t('notes.hidden') : t('notes.shown'));
     } else if (event.key === '1') {
       state.autoFit = false;
       setCamera(zoomAt(state.camera, window.innerWidth / 2, window.innerHeight / 2, 1));
@@ -2077,7 +2156,7 @@
     $('tool-reset').addEventListener('click', resetLayout);
     $('tool-notes').addEventListener('click', function () {
       setNotesHidden(!state.notesHidden);
-      toast(state.notesHidden ? '已隐藏批注（按 N 恢复）' : '已显示批注');
+      toast(state.notesHidden ? t('notes.hidden') : t('notes.shown'));
     });
     $('tool-import').addEventListener('click', function () { $('picker').click(); });
     $('tool-export').addEventListener('click', exportBoard);
@@ -2087,10 +2166,17 @@
       event.preventDefault();
       event.returnValue = true;
     });
-    $('tool-help').addEventListener('click', function () {
-      var pop = $('help');
-      pop.hidden = !pop.hidden;
-      $('tool-help').setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
+    $('tool-help').addEventListener('click', function () { togglePopover('help'); });
+    $('tool-lang').addEventListener('click', function () { togglePopover('lang-menu'); });
+    $('lang-menu').addEventListener('click', function (event) {
+      var item = event.target.closest('[data-lang]');
+      if (!item) return;
+      togglePopover(null);
+      setLang(item.dataset.lang, true);
+      $('tool-lang').focus();
+    });
+    $('lang-menu').addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { togglePopover(null); $('tool-lang').focus(); }
     });
     $('picker').addEventListener('change', function (event) {
       importFiles(event.target.files);
@@ -2130,6 +2216,9 @@
   }
 
   function boot() {
+    lang = readLang();
+    translatePage();
+    setNotesHidden(false);
     bind();
     if (STANDALONE) {
       applyBoard(global.__CANVAS__, null);
@@ -2142,7 +2231,7 @@
       fitAll();
       connectEvents();
     }).catch(function (err) {
-      state.error = err && err.message ? err.message : '无法连接本地服务';
+      state.error = err && err.message ? err.message : t('error.server');
       state.layout = computeLayout([]);
       render();
       connectEvents();

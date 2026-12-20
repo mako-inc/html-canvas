@@ -5,7 +5,8 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { findRunningServer, startServer } from '../lib/server.mjs';
 import { createStore } from '../lib/store.mjs';
-import { buildPortable, readPortable } from '../lib/portable.mjs';
+import { buildPortable, portableLang, readPortable } from '../lib/portable.mjs';
+import { envLang, parseLang, setMessageLanguage, t } from '../lib/i18n.mjs';
 import { feedback } from '../lib/review.mjs';
 import { writeDemo } from '../examples/sidebar/index.mjs';
 import { addBoard, boardPath, listBoards, removeBoard, startHub } from '../lib/hub.mjs';
@@ -18,11 +19,15 @@ const help = `HTML Canvas — review local HTML prototypes
   html-canvas feedback [folder | snapshot.html]          Print Markdown for a coding agent
   html-canvas export [folder] --out review.html          Save a new standalone review
   html-canvas export --blank --out canvas.html           Make an empty, portable canvas
-  html-canvas hub [boards-root] [--port N] [--allow-host H]  Serve every board in one place
+  html-canvas hub [boards-root] [--port N] [--allow-host H] [--lang L]  Serve every board in one place
   html-canvas hub add <name> <folder> [--force]          Register a board (link it into the root)
   html-canvas hub rm <name>                              Unregister a board (removes the link only)
   html-canvas hub list                                   Show registered boards
   html-canvas --help | --version
+
+  --lang ko|en|zh-CN  Language of the viewer, hub, exports and feedback. The
+                      viewer otherwise follows the browser and remembers a choice
+                      from its menu. Feedback otherwise follows the snapshot or LANG.
 
   hub add/rm/list use --root DIR, $HTML_CANVAS_HUB_ROOT or ~/canvas/boards.
   The printed board URL uses --url, $HTML_CANVAS_HUB_URL, "url" in <root>/.hub.json
@@ -45,6 +50,8 @@ function hubOptions(args) {
       const host = args.shift();
       if (!host || host.startsWith('-')) throw new Error('Specify a host name after --allow-host.');
       opts.allowHosts.push(...host.split(',').filter(Boolean));
+    } else if (flag === '--lang' || flag.startsWith('--lang=')) {
+      opts.lang = parseLang(flag === '--lang' ? args.shift() : flag.slice(7));
     } else if (flag === '--root' && sub !== 'serve') opts.root = args.shift();
     else if (flag === '--url' && sub !== 'serve') opts.url = args.shift();
     else if (flag === '--force' && sub === 'add') opts.force = true;
@@ -63,6 +70,7 @@ function hubOptions(args) {
 
 async function hub(args) {
   const opts = hubOptions(args);
+  setMessageLanguage(opts.lang || envLang());
   let saved;
   try { saved = JSON.parse(await readFile(join(opts.root, '.hub.json'), 'utf8')).url; } catch {}
   const base = String(opts.url || process.env.HTML_CANVAS_HUB_URL || saved || 'http://127.0.0.1:8792').replace(/\/+$/, '');
@@ -81,7 +89,8 @@ async function hub(args) {
     }
     return;
   }
-  const server = await startHub({ root: opts.root, port: opts.port, allowHosts: opts.allowHosts });
+  const server = await startHub({ root: opts.root, port: opts.port, allowHosts: opts.allowHosts,
+    lang: opts.lang, feedbackLang: opts.lang || envLang() });
   console.log('HTML Canvas hub  ' + server.url + '\n' + opts.root);
   const close = () => server.close().catch(err => console.error(err.message));
   process.once('SIGINT', close);
@@ -96,6 +105,9 @@ function options(args) {
     if (action === 'serve' && flag === '--demo') opts.demo = true;
     else if (action === 'serve' && flag === '--no-open') opts.open = false;
     else if (action === 'serve' && flag === '--reuse') opts.reuse = true;
+    else if (flag === '--lang' || flag.startsWith('--lang=')) {
+      opts.lang = parseLang(flag === '--lang' ? args.shift() : flag.slice(7));
+    }
     else if (action === 'serve' && flag === '--port') {
       opts.port = parsePort(args.shift());
     } else if (action === 'export' && flag === '--blank') opts.blank = true;
@@ -128,16 +140,18 @@ async function main(args) {
   }
   if (args[0] === 'hub') return hub(args.slice(1));
   const opts = options(args);
+  setMessageLanguage(opts.lang || envLang());
   let root = resolve(opts.folder || 'prototypes');
   if (opts.action === 'feedback') {
     const info = await lstat(root);
     if (info.isFile() && info.size > 128 * 1024 * 1024) throw new Error('Snapshot exceeds 128 MiB.');
-    const board = info.isFile() ? readPortable(await readFile(root, 'utf8')) : await createStore(root).read();
-    return process.stdout.write(feedback(board));
+    const html = info.isFile() ? await readFile(root, 'utf8') : null;
+    const board = html === null ? await createStore(root).read() : readPortable(html);
+    return process.stdout.write(feedback(board, opts.lang || (html && portableLang(html)) || envLang()));
   }
   if (opts.action === 'export') {
-    const board = opts.blank ? { name: '原型画布', revision: '', frames: [] } : await createStore(root).read();
-    const page = await buildPortable(board);
+    const board = opts.blank ? { name: t(opts.lang || envLang(), 'board.blank'), revision: '', frames: [] } : await createStore(root).read();
+    const page = await buildPortable(board, { lang: opts.lang });
     await writeFile(opts.output, page, { flag: 'wx' });
     return console.log(resolve(opts.output));
   }
@@ -158,7 +172,7 @@ async function main(args) {
       return;
     }
   }
-  const server = await startServer({ root, port: opts.port });
+  const server = await startServer({ root, port: opts.port, lang: opts.lang, feedbackLang: opts.lang || envLang() });
   console.log('HTML Canvas  ' + server.url + '\n' + root);
   if (opts.open) openBrowser(server.url);
   const close = () => server.close().catch(err => console.error(err.message));

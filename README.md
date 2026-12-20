@@ -21,7 +21,7 @@ Extract [the ZIP](https://raw.githubusercontent.com/tt-a1i/html-canvas/main/docs
 
 ![The working board with an original sidebar, three rows of four variants, pink comments and a finished example](docs/sidebar.png)
 
-The sample includes a finished `final.html` to show one possible outcome. On your own board, you or your agent write the next version using the review notes. The viewer is in Simplified Chinese.
+The sample includes a finished `final.html` to show one possible outcome. On your own board, you or your agent write the next version using the review notes. The sample content is in Simplified Chinese. The viewer follows your browser language, see [Language](#language).
 
 The ZIP also includes **Blank.html** for dropping in your own files and **Shanlan.html** for trying the final sidebar in a travel journal. All three work offline without installing anything.
 
@@ -56,7 +56,7 @@ You can also run `node /path/to/html-canvas/bin/html-canvas.mjs` directly.
 
 > Keep `prototypes/base.html`. Make three search variants in `prototypes/01-Search/` as self-contained HTML. Explain the trade-off in each one and open HTML Canvas for review.
 
-**2. Try the variants.** Scroll to zoom and drag the background to pan. Double-click a frame or use **逐张看** to interact. Choose **采纳** (adopt), **弃用** (reject) or **保留** (keep). Click **批注** and pin a note to the exact spot.
+**2. Try the variants.** Scroll to zoom and drag the background to pan. Double-click a frame or use **Review one by one** to interact. Choose **Adopt**, **Reject** or **Keep**. Click **Note** and pin a note to the exact spot.
 
 **3. Ask for the next version.** The agent can read `.html-canvas/feedback.md` or run the feedback command. Each note includes a file path and a position relative to the preview. The original HTML stays untouched.
 
@@ -99,7 +99,19 @@ html-canvas export ./prototypes --out review.html
 html-canvas feedback returned.html
 ```
 
-A reviewer can open `review.html` in a browser, then use **保存副本** to save and return an edited copy. Offline changes stay in that copy. **复制反馈** copies the decisions and comments into chat without the source code.
+A reviewer can open `review.html` in a browser, then use **Save a copy** to save and return an edited copy. Offline changes stay in that copy. **Copy feedback** copies the decisions and comments into chat without the source code.
+
+## Language
+
+The viewer comes in English, Korean (한국어) and Simplified Chinese (简体中文). It follows the browser language: Korean for `ko`, Chinese for `zh` and English for everything else. Pick another language from the globe button in the toolbar, and the viewer remembers it. `--lang` sets the default for a server or an export, and the language of the feedback.
+
+```sh
+html-canvas ./prototypes --lang ko
+html-canvas export ./prototypes --out review.html --lang ko
+html-canvas feedback ./prototypes --lang en
+```
+
+Feedback translates headings and labels only. Decision keys such as `[adopt]`, file paths and note positions are the same in every language, so an agent can parse any of them. Without `--lang`, `feedback` uses the language of the exported file, then `LANG`, and `.html-canvas/feedback.md` follows `LANG`. Reviews exported by earlier versions still open and still work with `feedback`.
 
 **Share carefully.** Exports contain all prototype source and comments. Use trusted, self-contained UTF-8 `.html` or `.htm` files with inline CSS, scripts and images. Relative assets, sign-in flows and same-origin storage may fail. The server listens on `127.0.0.1`. Sandboxed previews can run scripts and may still make network requests.
 
@@ -117,6 +129,7 @@ html-canvas hub ~/canvas/boards --port 8792 --allow-host canvas.example.com
 - The boards root defaults to `~/canvas/boards` (or `--root`, `$HTML_CANVAS_HUB_ROOT`). Each entry is a symbolic link to a real board folder. A link whose folder is gone shows as missing; the hub keeps running.
 - The first page lists every board with its last change and its prototype, decision and comment counts.
 - The hub binds to `127.0.0.1` only. Put a tunnel with access control (for example Cloudflare Tunnel with Access) in front of it and pass its host name with `--allow-host` so requests carrying that `Host` and `Origin` are accepted. Previews stay in the same sandbox as the local viewer.
+- The list page and the viewers follow each browser's language, like a single board. `html-canvas hub --lang ko` sets the default for both and the language of every `feedback.md`. `?lang=` on the list page overrides it for one visit.
 - `hub add` prints `http://127.0.0.1:8792/b/<name>/` unless `--url`, `$HTML_CANVAS_HUB_URL` or `{"url": "https://…"}` in `<root>/.hub.json` names the public address.
 
 To keep the hub running on macOS, check out a fixed commit somewhere other than your working copy and install a LaunchAgent from it. See [docs/hub.md](docs/hub.md) for updating it.

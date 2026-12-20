@@ -86,7 +86,8 @@ test('a board whose folder disappeared is listed as missing and the hub keeps se
   await rm(beta, { recursive: true, force: true });
   const list = await (await fetch(url + '/api/boards')).json();
   assert.deepEqual(list.map(b => [b.name, b.missing]), [['nav', true], ['search', false]]);
-  assert.match(await (await fetch(url + '/')).text(), /없음/);
+  assert.match(await (await fetch(url + '/', { headers: { 'Accept-Language': 'ko-KR,ko;q=0.9' } })).text(), /누락/);
+  assert.match(await (await fetch(url + '/')).text(), /Missing/);
   assert.equal((await fetch(url + '/b/nav/')).status, 404);
   assert.equal((await fetch(url + '/b/nav/api/board')).status, 404);
   assert.equal((await fetch(url + '/b/search/api/board')).status, 200);
@@ -133,4 +134,38 @@ test('hub add, list and rm manage links and print the board URL', async t => {
   assert.equal(await lstat(join(root, 'demo-1')).catch(() => null), null);
   assert.deepEqual(await listBoards(root), []);
   await assert.rejects(removeBoard(root, 'demo-1'), /Unknown board/);
+});
+
+test('the hub page follows ?lang=, then --lang, then the browser language', async t => {
+  const page = async (url, accept) => (await fetch(url, accept ? { headers: { 'Accept-Language': accept } } : {})).text();
+  const { url } = await setup(t);
+  assert.match(await page(url + '/', 'ko-KR,ko;q=0.9,en;q=0.8'), /<html lang="ko">[\s\S]*<h1>캔버스 보드<\/h1>/);
+  assert.match(await page(url + '/', 'zh-TW,zh;q=0.9'), /<html lang="zh-CN">[\s\S]*<h1>画布列表<\/h1>/);
+  assert.match(await page(url + '/', 'fr-FR,fr;q=0.9'), /<html lang="en">[\s\S]*<h1>Canvas boards<\/h1>/);
+  assert.match(await page(url + '/?lang=zh-CN', 'ko-KR'), /<h1>画布列表<\/h1>/);
+  assert.match(await page(url + '/b/none/', 'ko-KR'), /보드를 찾을 수 없습니다/);
+  // The viewer under /b/<name>/ gets no default without --lang, so it follows the browser.
+  assert.match(await page(url + '/b/search/'), /<meta name="canvas-lang" content="">/);
+
+  const fixed = await setup(t, { lang: 'ko' });
+  assert.match(await page(fixed.url + '/', 'en-US'), /<h1>캔버스 보드<\/h1>/);
+  assert.match(await page(fixed.url + '/?lang=en', 'en-US'), /<h1>Canvas boards<\/h1>/);
+  assert.match(await page(fixed.url + '/b/search/'), /<meta name="canvas-lang" content="ko">/);
+  const res = await fetch(fixed.url + '/b/search/api/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: 'old', changes: [{ id: 'A.html', status: 'adopt' }] }),
+  });
+  assert.equal(res.status, 409);
+  assert.equal((await res.json()).code, 'error.stale');
+  const board = await (await fetch(fixed.url + '/b/search/api/board')).json();
+  await fetch(fixed.url + '/b/search/api/update', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ revision: board.revision, changes: [{ id: 'A.html', status: 'adopt' }] }),
+  });
+  assert.match(await readFile(join(fixed.alpha, '.html-canvas', 'feedback.md'), 'utf8'), /^## 채택 \[adopt\] · `A\.html`$/m);
+});
+
+test('hub --lang is accepted by the CLI and rejected when unsupported', async () => {
+  assert.match((await run(['--help'])).stdout, /hub \[boards-root\].*--lang/);
+  await assert.rejects(run(['hub', '--lang', 'fr', '--port', '0']), /--lang ko\|en\|zh-CN/);
 });

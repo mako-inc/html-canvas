@@ -9,7 +9,7 @@ import { startServer } from '../lib/server.mjs';
 import { writeDemo } from '../examples/sidebar/index.mjs';
 import { readPortable } from '../lib/portable.mjs';
 
-async function openBoard(t, demo = false) {
+async function openBoard(t, demo = false, { locale = 'zh-CN', lang } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'html-canvas-e2e-'));
   const root = join(dir, 'prototypes');
   const errors = [];
@@ -21,9 +21,9 @@ async function openBoard(t, demo = false) {
     assert.deepEqual(errors, []);
   });
   if (demo) await writeDemo(root);
-  server = await startServer({ root, port: 0 });
+  server = await startServer({ root, port: 0, lang });
   browser = await chromium.launch({ channel: 'chrome' });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 960 }, locale });
   const page = await context.newPage();
   page.setDefaultTimeout(6000);
   page.on('pageerror', e => errors.push(e.message));
@@ -343,7 +343,7 @@ test('small-screen review lets a reader choose a version and return a pinned com
   const first = join(dir, 'demo.html');
   await exportPage(page, first);
   const phone = await page.context().browser().newPage({
-    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true,
+    viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, locale: 'zh-CN',
   });
   phone.setDefaultTimeout(6000);
   await phone.context().setOffline(true);
@@ -543,4 +543,97 @@ test('a board opened through the hub saves decisions and notes into its linked f
   assert.ok((await readFile(join(folder, '.html-canvas', 'feedback.md'), 'utf8')).includes('허브에서 남긴 댓글'));
   await writeFile(join(folder, 'B.html'), '<title>B</title><p>new</p>');
   await visibleFrames(page, 2);
+});
+
+async function viewerText(page) {
+  return page.evaluate(() => ({
+    lang: document.documentElement.lang,
+    start: document.getElementById('review-start').textContent,
+    copy: document.querySelector('#copy-feedback span').textContent,
+    chips: [...document.querySelectorAll('.frame')].slice(0, 1)
+      .flatMap(frame => [...frame.querySelectorAll('.chip')].map(chip => chip.textContent)),
+    counts: document.getElementById('strip-counts').textContent,
+    help: document.querySelector('[data-i18n-rich="help.zoom"]').innerHTML,
+    title: document.title,
+  }));
+}
+
+test('the viewer follows the browser language: Korean, Chinese, otherwise English', async t => {
+  for (const [locale, expected] of [
+    ['ko-KR', { lang: 'ko', start: '한 장씩 보기 →', chips: ['채택', '제외', '보류', '메모'], copy: '피드백 복사' }],
+    ['zh-CN', { lang: 'zh-CN', start: '逐张看 →', chips: ['采纳', '弃用', '保留', '批注'], copy: '复制反馈' }],
+    ['fr-FR', { lang: 'en', start: 'Review one by one →', chips: ['Adopt', 'Reject', 'Keep', 'Note'], copy: 'Copy feedback' }],
+  ]) {
+    await t.test(locale, async t => {
+      const { page } = await openBoard(t, true, { locale });
+      await visibleFrames(page, 14);
+      const text = await viewerText(page);
+      assert.equal(text.lang, expected.lang);
+      assert.equal(text.start, expected.start);
+      assert.equal(text.copy, expected.copy);
+      assert.deepEqual(text.chips, expected.chips);
+      assert.match(text.help, /^<b>/, 'help keeps bold labels without parsing HTML');
+    });
+  }
+});
+
+test('a language picked in the menu applies at once, survives reload and beats --lang', async t => {
+  const { page } = await openBoard(t, true, { locale: 'en-US', lang: 'ko' });
+  await visibleFrames(page, 14);
+  assert.equal((await viewerText(page)).lang, 'ko', '--lang sets the default');
+  await page.click('#tool-lang');
+  const items = page.getByRole('menuitemradio');
+  assert.deepEqual(await items.allTextContents(), ['한국어', 'English', '简体中文']);
+  assert.equal(await page.getByRole('menuitemradio', { name: '한국어' }).getAttribute('aria-checked'), 'true');
+  await page.getByRole('menuitemradio', { name: '简体中文' }).click();
+  assert.equal(await page.locator('#lang-menu').isHidden(), true);
+  let text = await viewerText(page);
+  assert.equal(text.lang, 'zh-CN');
+  assert.deepEqual(text.chips, ['采纳', '弃用', '保留', '批注']);
+  assert.match(text.counts, /采纳 4/);
+  assert.match(text.title, /HTML 画布$/);
+  assert.equal(await page.getAttribute('#tool-notes', 'aria-label'), '隐藏批注');
+  await page.reload();
+  await visibleFrames(page, 14);
+  text = await viewerText(page);
+  assert.equal(text.lang, 'zh-CN', 'the choice is remembered');
+  await page.goto(page.url() + '?lang=en');
+  await visibleFrames(page, 14);
+  assert.equal((await viewerText(page)).lang, 'en', '?lang= overrides for one visit');
+});
+
+test('a Korean export opens offline in Korean and copies Korean feedback', async t => {
+  const { page, dir } = await openBoard(t, false, { locale: 'en-US', lang: 'ko' });
+  await page.locator('#empty-import').waitFor();
+  assert.equal(await page.textContent('#empty-title'), 'HTML 프로토타입을 여기에 끌어 놓으세요');
+  const file = join(dir, 'blank.html');
+  const downloaded = page.waitForEvent('download');
+  await page.click('#tool-export');
+  await (await downloaded).saveAs(file);
+  await page.context().setOffline(true);
+  await page.goto(pathToFileURL(file).href);
+  await page.locator('#empty-import').waitFor();
+  assert.equal((await viewerText(page)).lang, 'ko');
+  const opened = page.waitForEvent('filechooser');
+  await page.locator('#empty-import').click();
+  await (await opened).setFiles([{ name: 'A.html', mimeType: 'text/html', buffer: Buffer.from('<title>A</title>') }]);
+  await visibleFrames(page, 1);
+  assert.equal(await page.textContent('#strip-mode'), '사본 저장 ↓');
+  await page.locator('.chip-adopt').first().click();
+  await page.locator('.chip-note').first().click();
+  await page.locator('.frame-view').first().click();
+  assert.equal(await page.getAttribute('#note-input', 'placeholder'), '의견을 적어 주세요…');
+  await page.fill('#note-input', '제목을 더 크게');
+  await page.getByRole('button', { name: '메모 저장' }).click();
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true, value: { writeText: async text => { window.__copied = text; } }
+    });
+  });
+  await page.getByRole('button', { name: '피드백 복사' }).click();
+  const copied = await page.evaluate(() => window.__copied);
+  assert.match(copied, /검토 피드백/);
+  assert.match(copied, /^채택 · A\.html$/m);
+  assert.match(copied, /왼쪽에서 50%, 위에서 50%: 제목을 더 크게/);
+  assert.equal(await page.textContent('#toast'), '피드백을 복사했습니다. AI에게 붙여 넣으세요.');
 });
